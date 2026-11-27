@@ -70,25 +70,23 @@ impl DelayLine {
 /// click into a dense wash, which is how reverbs get their diffusion.
 pub struct Allpass {
     line: DelayLine,
-    /// The delay in samples (fractional, so it can be modulated).
-    delay: f32,
 }
 
 impl Allpass {
-    /// An allpass with a delay of `delay` samples, with room for the delay to swing up to
-    /// `headroom` samples longer when it's modulated.
-    pub fn new(delay: f32, headroom: f32) -> Self {
-        Self { line: DelayLine::new((delay + headroom).ceil() as usize), delay }
+    /// An allpass whose delay can be anything up to `max_delay` samples.
+    pub fn new(max_delay: f32) -> Self {
+        Self { line: DelayLine::new(max_delay.ceil() as usize) }
     }
 
-    /// One sample through, with gain `g` (-1..1, larger is more smearing), its delay
-    /// pushed `offset` samples longer than its base delay.
+    /// One sample through, with gain `g` (-1..1, larger is more smearing) and a delay of
+    /// `delay` samples. The delay can change every sample (fractional, so it can be
+    /// modulated or resized smoothly).
     ///
     /// The maths: `v = x - g·delayed`, `out = delayed + g·v`, and `v` is what's stored.
     /// As a transfer function that's `(g + z⁻ᴺ) / (1 + g·z⁻ᴺ)`, which has a gain of 1 at
     /// every frequency.
-    pub fn process(&mut self, x: f32, g: f32, offset: f32) -> f32 {
-        let delayed = self.line.read_frac(self.delay + offset);
+    pub fn process(&mut self, x: f32, g: f32, delay: f32) -> f32 {
+        let delayed = self.line.read_frac(delay);
         let v = x - g * delayed;
         self.line.write(v);
         delayed + g * v
@@ -96,8 +94,8 @@ impl Allpass {
 
     /// The value stored `delay` samples ago, for reverbs that take their output from
     /// inside the allpass (the Dattorro plate's output taps).
-    pub fn tap(&self, delay: usize) -> f32 {
-        self.line.read(delay)
+    pub fn tap(&self, delay: f32) -> f32 {
+        self.line.read_frac(delay)
     }
 
     pub fn clear(&mut self) {
@@ -159,9 +157,9 @@ mod tests {
     fn allpass_keeps_the_energy_of_a_click() {
         // An allpass only moves sound around in time, so a click's energy (sum of
         // squares) comes out the same, just spread out.
-        let mut ap = Allpass::new(37.0, 0.0);
+        let mut ap = Allpass::new(37.0);
         let energy: f32 = (0..20_000)
-            .map(|i| ap.process(if i == 0 { 1.0 } else { 0.0 }, 0.6, 0.0))
+            .map(|i| ap.process(if i == 0 { 1.0 } else { 0.0 }, 0.6, 37.0))
             .map(|y| y * y)
             .sum();
         assert!((energy - 1.0).abs() < 1e-3, "energy {energy}");
@@ -169,8 +167,8 @@ mod tests {
 
     #[test]
     fn allpass_spreads_a_click_out() {
-        let mut ap = Allpass::new(10.0, 0.0);
-        let out: Vec<f32> = (0..100).map(|i| ap.process(if i == 0 { 1.0 } else { 0.0 }, 0.5, 0.0)).collect();
+        let mut ap = Allpass::new(10.0);
+        let out: Vec<f32> = (0..100).map(|i| ap.process(if i == 0 { 1.0 } else { 0.0 }, 0.5, 10.0)).collect();
         // Straight through at `g`, then echoes every 10 samples.
         assert!((out[0] - 0.5).abs() < 1e-6);
         assert!(out[10].abs() > 0.1);

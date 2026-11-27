@@ -1,4 +1,4 @@
-//! johnverb's window: the title, the readout box, and a row of four knobs. Built from the
+//! johnverb's window: the title, the readout box, and a row of knobs. Built from the
 //! shared UI kit (`shared::knob`, `shared::readout`, `shared::theme`), so it looks like
 //! the synth.
 //! Like the synth's window, it only reads and sets parameters.
@@ -16,8 +16,10 @@ use std::sync::Arc;
 const MARGIN: f32 = 12.0;
 /// Space between knobs in a row (the synth's spacing).
 const KNOB_GAP: f32 = 14.0;
-/// Width of the knob row: four 44-point knobs and the gaps between them.
-const ROW_WIDTH: f32 = 4.0 * 44.0 + 3.0 * KNOB_GAP;
+/// How many knobs are in the row.
+const KNOBS: f32 = 5.0;
+/// Width of the knob row: the 44-point knobs and the gaps between them.
+const ROW_WIDTH: f32 = KNOBS * 44.0 + (KNOBS - 1.0) * KNOB_GAP;
 /// The readout box spans the knob row, so long values like "Damping 12.5 kHz" fit.
 const READOUT_SIZE: egui::Vec2 = egui::vec2(ROW_WIDTH, 30.0);
 /// Space between the rows (title, readout, knobs).
@@ -56,6 +58,7 @@ impl JohnverbEditor {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = KNOB_GAP;
             ui.add(Knob::new(&p.predelay, setter, "Pre"));
+            ui.add(Knob::new(&p.size, setter, "Size"));
             ui.add(Knob::new(&p.decay, setter, "Decay"));
             ui.add(Knob::new(&p.damping, setter, "Damp"));
             ui.add(Knob::new(&p.mix, setter, "Mix"));

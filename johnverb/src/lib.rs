@@ -2,7 +2,7 @@
 //! synth (the `shared` crate).
 //!
 //! Stereo in, stereo out, no MIDI. The reverb itself is a Dattorro plate (`plate.rs`),
-//! built from `shared::delay`. Four knobs: Pre-delay, Decay, Damping and Mix.
+//! built from `shared::delay`. Five knobs: Pre-delay, Size, Decay, Damping and Mix.
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
@@ -12,7 +12,7 @@ use std::sync::Arc;
 mod editor;
 mod plate;
 use editor::JohnverbEditor;
-use plate::{Plate, PlateSettings, MAX_PREDELAY_MS};
+use plate::{Plate, PlateSettings, MAX_PREDELAY_MS, MAX_SIZE, MIN_SIZE};
 
 pub struct Johnverb {
     params: Arc<JohnverbParams>,
@@ -33,7 +33,11 @@ pub struct JohnverbParams {
     /// clear of the reverb's wash.
     #[id = "predelay"]
     pub predelay: FloatParam,
-    /// How long the tail takes to fall by 60 dB, in seconds.
+    /// How big the plate is: every delay inside it stretched together. Bigger is roomier
+    /// and sparser, smaller is tighter and denser. 100% is Dattorro's plate.
+    #[id = "size"]
+    pub size: FloatParam,
+    /// How long the tail takes to fall by 60 dB, in seconds, at any Size.
     #[id = "decay"]
     pub decay: FloatParam,
     /// The cutoff of the lowpass inside the tank, in Hz: lower makes the tail darker, as
@@ -69,6 +73,19 @@ impl Default for JohnverbParams {
             .with_smoother(SmoothingStyle::Linear(50.0))
             .with_unit(" ms")
             .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            // Skewed so 100% sits at the knob's centre, with the small sizes spread over
+            // the left half and the big ones over the right (see `size_skew`). A slow
+            // smoother: changing Size stretches the delays, which bends the tail's pitch,
+            // so it glides.
+            size: FloatParam::new(
+                "Size",
+                1.0,
+                FloatRange::Skewed { min: MIN_SIZE, max: MAX_SIZE, factor: size_skew() },
+            )
+                .with_smoother(SmoothingStyle::Linear(1000.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
             decay: FloatParam::new(
                 "Decay",
                 2.5,
@@ -160,6 +177,7 @@ impl Plugin for Johnverb {
                 predelay_ms: p.predelay.smoothed.next(),
                 decay_s: p.decay.smoothed.next(),
                 damping_hz: p.damping.smoothed.next(),
+                size: p.size.smoothed.next(),
             };
             let mix = p.mix.smoothed.next();
             // `get_mut` gives `None` for a channel that isn't there, so a missing one
@@ -182,6 +200,15 @@ impl Plugin for Johnverb {
     }
 }
 
+/// The skew that puts Size 100% at the knob's centre, whatever `MIN_SIZE` and `MAX_SIZE`
+/// are. A skewed range turns a knob position `n` (0..1) into
+/// `min + n^(1/factor) · (max - min)`, so for 100% to land on `n = 0.5`,
+/// `factor = ln(0.5) / ln((1 - min) / (max - min))`.
+fn size_skew() -> f32 {
+    let at_centre = (1.0 - MIN_SIZE) / (MAX_SIZE - MIN_SIZE);
+    0.5f32.ln() / at_centre.ln()
+}
+
 /// The sample rate the plate starts at, before the host says what it really is.
 const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
 
@@ -201,3 +228,15 @@ impl Vst3Plugin for Johnverb {
 
 nice_export_clap!(Johnverb);
 nice_export_vst3!(Johnverb);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_100_percent_is_at_the_knobs_centre() {
+        let params = JohnverbParams::default();
+        let centre = params.size.preview_normalized(1.0);
+        assert!((centre - 0.5).abs() < 1e-3, "100% is at {centre}");
+    }
+}
