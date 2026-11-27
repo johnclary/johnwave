@@ -7,7 +7,7 @@
 
 use crate::filter::{CurveSettings, FilterSlope, FilterType};
 use crate::knob::Knob;
-use crate::knob::ModTarget;
+use crate::matrix_target::MatrixTarget;
 use crate::modulation::{mod_offset, mod_span, LiveSources, ModDest, ModSlotParams, ModSource, Routes, SlotDest, SlotSource};
 use crate::screen::{OutputCapture, ScreenWave, SharedScreen};
 use crate::spectrum::{Spectrum, FFT_SIZE};
@@ -527,14 +527,14 @@ fn mod_target<'a>(
     routes: &Routes,
     dest: ModDest,
     to_position: impl Fn(f32) -> f32,
-) -> ModTarget<'a> {
+) -> MatrixTarget<'a> {
     let position = |offset| to_position(offset).clamp(0.0, 1.0);
     let span = mod_span(routes, dest, armed.map(|a| a.source))
         .map(|(lo, hi)| (position(lo), position(hi)));
     let live = armed
         .and_then(|a| mod_offset(routes, dest, a.source, a.value?))
         .map(position);
-    ModTarget { dest: SlotDest::of(dest), span, live, slots }
+    MatrixTarget { dest, armed: armed.map(|a| a.source), span, live, slots }
 }
 
 /// The source armed for mod mode, and where it is right now (`None` while nothing is
@@ -543,12 +543,6 @@ fn mod_target<'a>(
 struct Armed {
     source: ModSource,
     value: Option<f32>,
-}
-
-/// Where the armed source lives in egui's memory. It's window state, not a parameter:
-/// it isn't saved with the patch, and closing the window ends mod mode.
-fn armed_id() -> egui::Id {
-    egui::Id::unique("armed_mod_source")
 }
 
 /// True while a source is armed. In mod mode everything that isn't a mod target (the
@@ -561,13 +555,15 @@ fn in_mod_mode(ui: &egui::Ui) -> bool {
 /// How visible the screen stays in mod mode (0..1).
 const MOD_MODE_FADE: f32 = 0.3;
 
-/// The source armed for mod mode, or `None` when it's off.
-pub fn armed_source(ui: &egui::Ui) -> Option<ModSource> {
-    ui.data(|d| d.get_temp::<Option<ModSource>>(armed_id())).flatten()
+/// The source armed for mod mode, or `None` when it's off. The knobs (in `shared`) keep it as a plain number, its place in
+/// `ModSource::ALL`, so they don't need to know this synth's sources.
+fn armed_source(ui: &egui::Ui) -> Option<ModSource> {
+    crate::knob::armed(ui).and_then(|i| ModSource::ALL.get(i).copied())
 }
 
 fn set_armed(ui: &egui::Ui, source: Option<ModSource>) {
-    ui.data_mut(|d| d.insert_temp(armed_id(), source));
+    let index = source.and_then(|s| ModSource::ALL.iter().position(|&a| a == s));
+    crate::knob::set_armed(ui, index);
 }
 
 /// The mod mode chips: `LFO ENV VEL RAND`. Click one to arm it, and every knob shows

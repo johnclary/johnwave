@@ -3,6 +3,7 @@
 
 pub mod crush;
 pub mod filter;
+pub mod knob;
 pub mod lfo;
 pub mod readout;
 pub mod theme;

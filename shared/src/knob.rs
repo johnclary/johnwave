@@ -9,16 +9,18 @@
 //!
 //! Its name and value show in the readout box (`readout.rs`) while you're on it.
 //!
-//! In mod mode (a source armed in the header), a knob that's a mod destination edits
-//! that source's route instead: dragging sets the amount (adding a route in a free
-//! matrix slot if there isn't one). To remove it, click the knob's name (it reads
-//! "Remove" while the mouse is on the knob), then click again to confirm. Knobs that
-//! can't be modulated dim and ignore the mouse until mod mode ends.
+//! In mod mode (a source armed, see `set_armed`), a knob that's a mod destination edits
+//! that source's route instead: dragging sets the amount (adding the route if there
+//! isn't one). To remove it, click the knob's name (it reads "Remove" while the mouse is
+//! on the knob), then click again to confirm. Knobs that can't be modulated dim and
+//! ignore the mouse until mod mode ends.
 //!
-//! It only reads and sets parameters: its own, and in mod mode the matrix slots.
+//! The knob doesn't know how a plugin stores its routes. Each plugin implements
+//! `ModTarget` over its own mod matrix and hands one to every knob that's a destination.
+//!
+//! It only reads and sets parameters: its own, and in mod mode the routes' parameters.
 
-use crate::modulation::{ModSlotParams, ModSource, SlotDest, SlotSource};
-use crate::editor::{ARC_OFF, ARC_RESTING, MOD_ARC_OFF_TARGET, MOD_OUTLINE, SELECTED_FILL};
+use crate::theme::{ARC_OFF, ARC_RESTING, MOD_ARC_OFF_TARGET, MOD_OUTLINE, SELECTED_FILL};
 use nice_plug::prelude::{Param, ParamSetter};
 
 /// Everything about how the knob looks, in one place so it's easy to tweak.
@@ -63,10 +65,10 @@ impl Default for KnobStyle {
             arc_width: 5.0,
             glow: vec![(8.0, 0.10), (4.0, 0.25)],
             // The accent colour, shared with the rest of the window.
-            arc_color: crate::editor::accent(),
-            track_color: crate::editor::KNOB_TRACK,
+            arc_color: crate::theme::accent(),
+            track_color: crate::theme::KNOB_TRACK,
             label_text_size: 12.0,
-            mod_color: crate::editor::MOD_COLOR,
+            mod_color: crate::theme::MOD_COLOR,
             mod_arc_width: 2.5,
             mod_ring_gap: 1.0,
             mod_dot_radius: 1.0,
@@ -127,24 +129,58 @@ pub struct Knob<'a, P: Param> {
     /// Whether the arc grows out from the top centre instead of from the bottom-left.
     bipolar: bool,
     /// Set for knobs that are mod destinations: their arc, and what mod mode edits.
-    mod_target: Option<ModTarget<'a>>,
+    /// A `Box<dyn ..>` holds any plugin's own `ModTarget` type behind one pointer, so
+    /// `Knob` doesn't need to know which.
+    mod_target: Option<Box<dyn ModTarget + 'a>>,
     /// Its section is switched off (like Osc 2's knobs while Osc 2 is off). It's greyed
     /// out and can't be turned, but mod mode can still paint routes onto it.
     off: bool,
 }
 
-/// What makes a knob a mod destination.
-pub struct ModTarget<'a> {
-    /// Which matrix destination this knob is.
-    pub dest: SlotDest,
-    /// How far the routes can push it, as knob positions `(lowest, highest)` 0..1, or
-    /// `None` if nothing reaches it. In mod mode, only the armed source's routes count.
-    pub span: Option<(f32, f32)>,
-    /// In mod mode, while a note plays: the knob position the armed source is pushing
-    /// it to right now (0..1). Drawn as a mod-colour tick riding the arc.
-    pub live: Option<f32>,
-    /// The matrix slots, which mod mode reads and writes.
-    pub slots: &'a [ModSlotParams],
+/// What makes a knob a mod destination. Each plugin implements this over its own mod
+/// matrix. In mod mode, "the route" means the armed source's route to this knob.
+pub trait ModTarget {
+    /// How far the routes can push the knob, as knob positions `(lowest, highest)` 0..1,
+    /// or `None` if nothing reaches it. In mod mode, only the armed source's routes count.
+    fn span(&self) -> Option<(f32, f32)>;
+    /// In mod mode, while a note plays: the knob position the armed source is pushing it
+    /// to right now (0..1). Drawn as a mod-colour tick riding the arc.
+    fn live(&self) -> Option<f32>;
+    /// The route's amount (-1..1), or `None` if the armed source isn't routed here.
+    fn amount(&self) -> Option<f32>;
+    /// Whether there's room to add a route (a free matrix slot).
+    fn can_add(&self) -> bool;
+    /// Start editing the route's amount, adding the route at 0 if there isn't one.
+    /// Returns a handle (whatever the plugin needs to find the route again, like its
+    /// matrix slot number) and the amount it starts from, or `None` if it couldn't be added.
+    fn begin_edit(&self, setter: &ParamSetter) -> Option<(usize, f32)>;
+    /// Set the amount of the route `begin_edit` handed back `handle` for.
+    fn set_amount(&self, setter: &ParamSetter, handle: usize, amount: f32);
+    /// Finish editing that route (the end of a drag).
+    fn end_edit(&self, setter: &ParamSetter, handle: usize);
+    /// Remove the route.
+    fn remove(&self, setter: &ParamSetter);
+    /// The route's name for the readout, like "LFO > Cutoff".
+    fn route_name(&self) -> String;
+    /// An amount as readout text, in the destination's unit, like "+2.0 oct".
+    fn format_amount(&self, amount: f32) -> String;
+}
+
+/// Where the armed mod source lives in egui's memory. It's window state, not a
+/// parameter: it isn't saved with the patch, and closing the window ends mod mode.
+fn armed_id() -> egui::Id {
+    egui::Id::unique("armed_mod_source")
+}
+
+/// Which mod source is armed (mod mode), as the plugin's own index for it, or `None`
+/// outside mod mode. Knobs read this to know whether to paint routes or sit out.
+pub fn armed(ui: &egui::Ui) -> Option<usize> {
+    ui.data(|d| d.get_temp::<Option<usize>>(armed_id())).flatten()
+}
+
+/// Arm a mod source (by the plugin's own index for it), or `None` to leave mod mode.
+pub fn set_armed(ui: &egui::Ui, source: Option<usize>) {
+    ui.data_mut(|d| d.insert_temp(armed_id(), source));
 }
 
 impl<'a, P: Param> Knob<'a, P> {
@@ -170,8 +206,8 @@ impl<'a, P: Param> Knob<'a, P> {
 
     /// Make this knob a mod destination: it shows its routes' arc, and mod mode can
     /// paint routes onto it.
-    pub fn mod_target(mut self, target: ModTarget<'a>) -> Self {
-        self.mod_target = Some(target);
+    pub fn mod_target(mut self, target: impl ModTarget + 'a) -> Self {
+        self.mod_target = Some(Box::new(target));
         self
     }
 
@@ -246,30 +282,20 @@ impl<'a, P: Param> Knob<'a, P> {
         }
     }
 
-    /// Mod mode: drag sets `source`'s route amount to this knob, adding the route in a
-    /// free slot on the first move if there isn't one. Double-click removes it.
+    /// Mod mode: drag sets the armed source's route amount to this knob, adding the route
+    /// on the first move if there isn't one. Two clicks on the name remove it.
+    /// `source` is the armed source's index (see `armed`).
     fn paint_route(
         &self,
         ui: &egui::Ui,
         response: &mut egui::Response,
-        source: ModSource,
-        target: &ModTarget,
+        source: usize,
+        target: &dyn ModTarget,
     ) -> LabelMode {
-        let slot_source = SlotSource::of(source);
-        let slots = target.slots;
-        let routed = |i: &usize| slots[*i].source.value() == slot_source && slots[*i].dest.value() == target.dest;
-        let existing = (0..slots.len()).find(routed);
-        // A slot is free if it's switched off, or its amount was dragged back to zero
-        // (it does nothing, and there's no remove button for it since it shows no arc).
-        let free = || {
-            (0..slots.len()).find(|&i| {
-                slots[i].source.value() == SlotSource::Off
-                    || slots[i].dest.value() == SlotDest::Off
-                    || slots[i].amount.value() == 0.0
-            })
-        };
+        let existing = target.amount();
 
-        // Like the value drag: our own copy of (slot, amount) while dragging.
+        // Like the value drag: our own copy of (handle, amount) while dragging. It's only
+        // there once editing started, so a click that never moves doesn't add a route.
         let drag_id = response.id.with("mod_paint");
         let mut drag = ui.data(|d| d.get_temp::<(usize, f32)>(drag_id));
         if response.dragged() {
@@ -278,31 +304,19 @@ impl<'a, P: Param> Knob<'a, P> {
             let delta = -response.drag_delta().y / range;
             // Start editing on the first real movement, so a click doesn't add a route.
             if drag.is_none() && delta != 0.0 {
-                drag = match existing {
-                    Some(i) => {
-                        self.setter.begin_set_parameter(&slots[i].amount);
-                        Some((i, slots[i].amount.value()))
-                    }
-                    None => free().map(|i| {
-                        set_once(self.setter, &slots[i].source, slot_source);
-                        set_once(self.setter, &slots[i].dest, target.dest);
-                        self.setter.begin_set_parameter(&slots[i].amount);
-                        self.setter.set_parameter(&slots[i].amount, 0.0);
-                        (i, 0.0)
-                    }),
-                };
+                drag = target.begin_edit(self.setter);
             }
-            if let Some((i, amount)) = drag {
+            if let Some((handle, amount)) = drag {
                 let next = (amount + delta).clamp(-1.0, 1.0);
-                self.setter.set_parameter(&slots[i].amount, next);
-                drag = Some((i, next));
-                ui.data_mut(|d| d.insert_temp(drag_id, (i, next)));
+                target.set_amount(self.setter, handle, next);
+                drag = Some((handle, next));
+                ui.data_mut(|d| d.insert_temp(drag_id, (handle, next)));
                 response.mark_changed();
             }
         }
         if response.drag_stopped() {
-            if let Some((i, _)) = drag.take() {
-                self.setter.end_set_parameter(&slots[i].amount);
+            if let Some((handle, _)) = drag.take() {
+                target.end_edit(self.setter, handle);
             }
             ui.data_mut(|d| d.remove::<(usize, f32)>(drag_id));
         }
@@ -311,11 +325,11 @@ impl<'a, P: Param> Knob<'a, P> {
         // lose a route. While the mouse is on a knob this source reaches, its name reads
         // "Remove". Clicking that lights it up as "Sure?", and clicking again removes the
         // route. Moving off the knob, dragging it, or waiting `CONFIRM_TIME` cancels.
-        let removable = existing.is_some() && target.span.is_some();
+        let removable = existing.is_some() && target.span().is_some();
         let confirm_id = response.id.with("remove_confirm");
         let now = ui.input(|i| i.time);
         let confirm_since = ui
-            .data(|d| d.get_temp::<(ModSource, f64)>(confirm_id))
+            .data(|d| d.get_temp::<(usize, f64)>(confirm_id))
             .filter(|&(s, since)| s == source && now - since < CONFIRM_TIME)
             .map(|(_, since)| since);
         let on_label = removable
@@ -329,12 +343,8 @@ impl<'a, P: Param> Knob<'a, P> {
         }
         if response.clicked() && on_label {
             if confirm_since.is_some() {
-                for i in (0..slots.len()).filter(routed) {
-                    set_once(self.setter, &slots[i].source, SlotSource::Off);
-                    set_once(self.setter, &slots[i].dest, SlotDest::Off);
-                    set_once(self.setter, &slots[i].amount, 0.0);
-                }
-                ui.data_mut(|d| d.remove::<(ModSource, f64)>(confirm_id));
+                target.remove(self.setter);
+                ui.data_mut(|d| d.remove::<(usize, f64)>(confirm_id));
                 response.mark_changed();
                 mode = LabelMode::Name;
             } else {
@@ -343,7 +353,7 @@ impl<'a, P: Param> Knob<'a, P> {
                 mode = LabelMode::Confirm;
             }
         } else if confirm_since.is_some() && (!response.hovered() || response.dragged() || response.clicked()) {
-            ui.data_mut(|d| d.remove::<(ModSource, f64)>(confirm_id));
+            ui.data_mut(|d| d.remove::<(usize, f64)>(confirm_id));
             mode = LabelMode::Name;
         } else if let Some(since) = confirm_since {
             // Draw a frame when the time runs out, so "Sure?" goes away by itself.
@@ -352,15 +362,13 @@ impl<'a, P: Param> Knob<'a, P> {
         }
 
         // The readout names the route, like "LFO > Cutoff  +2.0 oct".
-        let amount = drag.map(|(_, a)| a).or_else(|| existing.map(|i| slots[i].amount.value()));
-        let value = match amount {
-            Some(a) => target.dest.format_amount(a),
-            None if free().is_none() => "Matrix full".into(),
+        let value = match drag.map(|(_, a)| a).or(existing) {
+            Some(a) => target.format_amount(a),
+            None if !target.can_add() => "Matrix full".into(),
             None => "drag to add".into(),
         };
         let value = if mode == LabelMode::Confirm { "Click again to remove".into() } else { value };
-        let name = format!("{} > {}", slot_source.name(), target.dest.name());
-        crate::readout::report_text(ui, &name, value, response);
+        crate::readout::report_text(ui, &target.route_name(), value, response);
         mode
     }
 }
@@ -374,13 +382,6 @@ enum LabelMode {
     Remove,
     /// "Sure?": clicked once; click again to remove the route.
     Confirm,
-}
-
-/// Change a parameter in one go, as one undo step.
-fn set_once<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
-    setter.begin_set_parameter(param);
-    setter.set_parameter(param, value);
-    setter.end_set_parameter(param);
 }
 
 /// Implementing egui's `Widget` trait is what lets us write `ui.add(Knob::new(...))`.
@@ -405,7 +406,7 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
         // In mod mode, a knob that can't be modulated sits out: dimmed, and deaf to the
         // mouse, so it's clear what dragging does right now. Outside mod mode, a knob
         // whose section is off sits out the same way.
-        let armed = crate::editor::armed_source(ui);
+        let armed = armed(ui);
         let inert = if armed.is_some() { self.mod_target.is_none() } else { self.off };
         let sense = if inert { egui::Sense::hover() } else { egui::Sense::click_and_drag() };
         let (rect, response) = ui.allocate_exact_size(size, sense);
@@ -422,7 +423,7 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
                 self.value_input(ui, &mut response);
                 LabelMode::Name
             }
-            (Some(source), Some(target)) => self.paint_route(ui, &mut response, source, target),
+            (Some(source), Some(target)) => self.paint_route(ui, &mut response, source, target.as_ref()),
             _ => LabelMode::Name,
         };
 
@@ -460,7 +461,7 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
             // The mod range: the routes' span, widened to a few points of arc if it's
             // tiny, so a route with a small amount is still visible. In mod mode it
             // covers only the armed source (the x-ray view).
-            let span = self.mod_target.as_ref().and_then(|t| t.span).map(|(lo, hi)| {
+            let span = self.mod_target.as_ref().and_then(|t| t.span()).map(|(lo, hi)| {
                 let min_len = 0.02;
                 if hi - lo < min_len {
                     let mid = ((lo + hi) / 2.0).clamp(min_len / 2.0, 1.0 - min_len / 2.0);
@@ -522,7 +523,7 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
                 // The live tick: where the armed source has the knob right now. A thin
                 // mod-colour line like a clock hand, from the edge of the mod dot out to
                 // the outside of the value arc, so it never cuts across the mod ring.
-                let live = self.mod_target.as_ref().and_then(|t| t.live);
+                let live = self.mod_target.as_ref().and_then(|t| t.live());
                 if let (Some(live), true) = (live, enabled) {
                     let angle = START_ANGLE + SWEEP * live;
                     let direction = egui::vec2(angle.cos(), angle.sin());
@@ -541,7 +542,7 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
             // The remove button (see `paint_route`) swaps the name for "Remove", then for
             // a lit "Sure?" chip in dark text.
             let (label_text, label_color) = match label_mode {
-                LabelMode::Confirm => ("Sure?", crate::editor::BACKGROUND),
+                LabelMode::Confirm => ("Sure?", crate::theme::BACKGROUND),
                 LabelMode::Remove => ("Remove", style.mod_color),
                 LabelMode::Name if armed.is_some() && !inert && ui.is_enabled() => (self.label, mod_color),
                 LabelMode::Name if !enabled => (self.label, visuals.weak_text_color()),
