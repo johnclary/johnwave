@@ -8,3 +8,4 @@ pub mod knob;
 pub mod lfo;
 pub mod readout;
 pub mod theme;
+pub mod widgets;

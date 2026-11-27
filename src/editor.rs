@@ -15,7 +15,7 @@ use crate::trail::{Depth, Phosphor, Trail};
 use crate::{SynthParams, VoiceMode};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
-use nice_plug::prelude::{BoolParam, Enum, EnumParam, Param, ParamSetter};
+use nice_plug::prelude::{Param, ParamSetter};
 use nice_plug_egui::{EguiEditorState, Frame, NiceEguiApp, RepaintNotifier};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -36,6 +36,7 @@ pub fn default_state() -> Arc<EguiEditorState> {
 // The palette (base colours, accent and mod colours) lives in `shared::theme`, so other
 // plugins built on the same UI kit match. Re-exported here so `crate::editor::TEXT` etc. still work.
 pub use shared::theme::*;
+use crate::widgets::*;
 
 pub struct JohnwaveEditor {
     /// The same parameters the audio thread reads. `Arc` means both sides share one copy.
@@ -529,12 +530,6 @@ struct Armed {
     value: Option<f32>,
 }
 
-/// True while a source is armed. In mod mode everything that isn't a mod target (the
-/// buttons, switches, steppers and the screen) fades and stops taking clicks, so the
-/// knobs you can paint stand out. The mod chips stay live so you can leave.
-fn in_mod_mode(ui: &egui::Ui) -> bool {
-    armed_source(ui).is_some()
-}
 
 /// How visible the screen stays in mod mode (0..1).
 const MOD_MODE_FADE: f32 = 0.3;
@@ -957,42 +952,17 @@ fn view_switch(ui: &mut egui::Ui, setting: &AtomicU8, choices: &[(u8, &str)]) {
 pub const FILTER_TAB_1: u8 = 0;
 pub const FILTER_TAB_2: u8 = 1;
 
-/// How far the tab's mod dot sits in from the chip's top-right corner, and its size.
-const TAB_DOT_INSET: f32 = 3.0;
-const TAB_DOT_RADIUS: f32 = 1.75;
-
-/// The Filter panel's `F1  F2` tabs, in the screen chips' style. They're window state,
-/// not sound. Unlike the screen's chips they stay live in mod mode, so Filter 2's knobs
-/// can be made targets too. `marks` says which tabs have routes: a hidden tab with routes
-/// gets a mod dot, so nothing routed is out of sight. F2's label dims while Filter 2 is
-/// off.
+/// The Filter panel's `F1  F2` tabs (see `shared::widgets::tabs`). `marks` says which
+/// tabs have routes. F2's label dims while Filter 2 is off.
 fn filter_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2], filter2_on: bool) {
-    let current = setting.load(Ordering::Relaxed);
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
-        accent_selection(ui);
-        for (tab, label, name) in [(FILTER_TAB_1, "F1", "Filter 1"), (FILTER_TAB_2, "F2", "Filter 2")] {
-            let on = current == tab;
-            let mut text = egui::RichText::new(label).size(SCREEN_CHIP_TEXT);
-            if tab == FILTER_TAB_2 && !filter2_on && !on {
-                text = text.color(MUTED_TEXT);
-            }
-            let response = ui.add(egui::Button::selectable(on, text));
-            if !on {
-                chip_outline(ui, &response, None);
-                if marks[tab as usize] {
-                    let dot = response.rect.right_top() + egui::vec2(-TAB_DOT_INSET, TAB_DOT_INSET);
-                    ui.painter().circle_filled(dot, TAB_DOT_RADIUS, MOD_COLOR);
-                }
-            }
-            if response.clicked() {
-                setting.store(tab, Ordering::Relaxed);
-            }
-            let state = if tab == FILTER_TAB_2 && !filter2_on { "Off" } else { "Show its controls" };
-            crate::readout::report_text(ui, name, state.to_string(), &response);
-        }
-    });
+    crate::widgets::tabs(
+        ui,
+        setting,
+        &[
+            Tab { value: FILTER_TAB_1, label: "F1", name: "Filter 1", off: false, marked: marks[0] },
+            Tab { value: FILTER_TAB_2, label: "F2", name: "Filter 2", off: !filter2_on, marked: marks[1] },
+        ],
+    );
 }
 
 fn screen_chip(ui: &mut egui::Ui, label: &str, flag: &AtomicBool, enabled: bool) {
@@ -1191,111 +1161,6 @@ pub fn neon_color(morph: f32) -> egui::Color32 {
 /// Space around the window's edges, left and right.
 const MARGIN_X: f32 = 16.0;
 
-/// Space between knobs in a row.
-const KNOB_GAP: f32 = 14.0;
-
-/// How round a panel's corners are, in points.
-const PANEL_RADIUS: f32 = 6.0;
-/// Space inside a panel's outline, around its contents (left/right, and bottom).
-const PANEL_PADDING_X: f32 = 10.0;
-const PANEL_PADDING_BOTTOM: f32 = 8.0;
-/// Extra space below the title, before the contents start.
-const PANEL_TITLE_GAP: f32 = 4.0;
-/// How far the outline stops short of the title on each side.
-const PANEL_TITLE_PADDING: f32 = 6.0;
-/// The title's text size.
-const PANEL_TITLE_SIZE: f32 = 12.5;
-/// How thick the outline is, in points.
-const PANEL_STROKE: f32 = 2.0;
-
-/// A cluster of controls inside a gray rounded outline, with `title` in capitals sitting
-/// on the top edge, centred. The line breaks around the title so it never crosses it.
-fn panel<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    panel_with(ui, title, PANEL_PADDING_X, PANEL_PADDING_BOTTOM, PANEL_TITLE_GAP, contents)
-}
-
-/// A panel's title, laid out ready to draw.
-fn panel_title(ui: &egui::Ui, title: &str) -> std::sync::Arc<egui::Galley> {
-    let font = egui::FontId::proportional(PANEL_TITLE_SIZE);
-    ui.painter().layout_no_wrap(title.to_uppercase(), font, PANEL_GRAY)
-}
-
-/// A `panel` with its own spacing inside the outline: `sides`, `bottom`, and `title_gap`
-/// extra below the title.
-fn panel_with<R>(
-    ui: &mut egui::Ui,
-    title: &str,
-    sides: f32,
-    bottom: f32,
-    title_gap: f32,
-    contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let gray = PANEL_GRAY;
-    let galley = panel_title(ui, title);
-    let title_size = galley.size();
-
-    // Space from whatever's above, plus room for the half of the title that sticks up
-    // above the outline.
-    ui.add_space(PANEL_GAP + title_size.y / 2.0);
-    // Save a spot in the paint order for the outline now, so it draws under the
-    // contents. Its shape is filled in once we know how big the contents are.
-    let outline = ui.painter().add(egui::Shape::Noop);
-
-    let margin = egui::Margin {
-        left: sides as i8,
-        right: sides as i8,
-        top: (title_size.y / 2.0 + title_gap) as i8,
-        bottom: bottom as i8,
-    };
-    let inner = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-        // As wide as its column, so a column's panels line up on both sides. And never
-        // narrower than the title plus its gap and the corners.
-        let title_width = title_size.x + 2.0 * (PANEL_TITLE_PADDING + PANEL_RADIUS);
-        ui.set_min_width(ui.available_width().max(title_width));
-        contents(ui)
-    });
-
-    let rect = inner.response.rect;
-    let gap = title_size.x / 2.0 + PANEL_TITLE_PADDING;
-    let points = outline_with_gap(rect, PANEL_RADIUS, rect.center().x - gap, rect.center().x + gap);
-    ui.painter().set(outline, egui::Shape::line(points, egui::Stroke::new(PANEL_STROKE, gray)));
-    let title_pos = egui::pos2(rect.center().x, rect.top()) - title_size / 2.0;
-    ui.painter().galley(title_pos, galley, gray);
-
-    inner.inner
-}
-
-/// The points of a rounded rectangle's outline, going clockwise from `gap_right` on the
-/// top edge all the way round to `gap_left`, so the top edge has a gap between them.
-fn outline_with_gap(rect: egui::Rect, radius: f32, gap_left: f32, gap_right: f32) -> Vec<egui::Pos2> {
-    // Half the line's width in, so the whole line sits inside the panel.
-    let rect = rect.shrink(PANEL_STROKE / 2.0);
-    let (left, right, top, bottom) = (rect.left(), rect.right(), rect.top(), rect.bottom());
-    // Each corner: its centre and the angle its quarter-circle starts at (screen y
-    // points down, so -90° is straight up).
-    let corners = [
-        (egui::pos2(right - radius, top + radius), -90.0_f32),
-        (egui::pos2(right - radius, bottom - radius), 0.0),
-        (egui::pos2(left + radius, bottom - radius), 90.0),
-        (egui::pos2(left + radius, top + radius), 180.0),
-    ];
-    let mut points = vec![egui::pos2(gap_right, top)];
-    for (centre, start) in corners {
-        for step in 0..=CORNER_STEPS {
-            let angle = (start + 90.0 * step as f32 / CORNER_STEPS as f32).to_radians();
-            points.push(centre + radius * egui::vec2(angle.cos(), angle.sin()));
-        }
-    }
-    points.push(egui::pos2(gap_left, top));
-    points
-}
-
-/// Straight pieces per rounded corner. Enough to look round at this size.
-const CORNER_STEPS: usize = 6;
-
-/// Space above each panel (between panels in a column, and below the header).
-const PANEL_GAP: f32 = 10.0;
-
 /// The three columns' widths, and the space between them. The right one is as wide as
 /// the readout above it, so the screen lines up under it.
 const LEFT_COLUMN_WIDTH: f32 = 310.0;
@@ -1319,134 +1184,3 @@ fn column(ui: &mut egui::Ui, width: f32, contents: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-/// An on/off button at the end of a row of knobs, level with the knobs' circles.
-fn row_toggle(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: &ParamSetter) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), KNOB_WAVE_SIZE),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| toggle_button(ui, label, param, setter),
-    );
-}
-
-/// A small muted label naming a part of a panel, like "LFO" inside Modulation.
-fn sub_label(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(
-        egui::RichText::new(text.to_uppercase())
-            .size(PANEL_TITLE_SIZE - 1.0)
-            .color(PANEL_GRAY),
-    );
-    ui.add_space(2.0);
-}
-
-/// Knobs side by side.
-fn knob_row(ui: &mut egui::Ui, knobs: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = KNOB_GAP;
-        knobs(ui);
-    });
-}
-
-/// Change a parameter the way the DAW expects: begin, set, end. The begin/end pair is
-/// what makes it one undo step and records it as automation.
-fn set<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
-    setter.begin_set_parameter(param);
-    setter.set_parameter(param, value);
-    setter.end_set_parameter(param);
-}
-
-/// An on/off button for a `BoolParam`. It looks pressed while on.
-fn toggle_button(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: &ParamSetter) {
-    let on = param.value();
-    let clicked = ui
-        .add_enabled_ui(!in_mod_mode(ui), |ui| {
-            accent_selection(ui);
-            let response = ui.selectable_label(on, label);
-            if !on {
-                chip_outline(ui, &response, None);
-            }
-            response.clicked()
-        })
-        .inner;
-    if clicked {
-        set(setter, param, !on);
-    }
-}
-
-/// A faint outline around an unselected chip, so it reads as a button and not a floating
-/// label. egui only draws a selectable's frame while it's hovered or selected, so this
-/// paints one on top. `color: None` uses the gray of the `switch` frame.
-fn chip_outline(ui: &egui::Ui, response: &egui::Response, color: Option<egui::Color32>) {
-    let color = color.unwrap_or(FAINT);
-    let radius = ui.visuals().widgets.inactive.corner_radius;
-    ui.painter().rect_stroke(response.rect, radius, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
-}
-
-/// Make "selected" buttons in this `ui` a dim accent fill with bright accent text, to match
-/// the knob arcs. Call it inside `ui.scope` so the change stays with those buttons.
-fn accent_selection(ui: &mut egui::Ui) {
-    let accent = accent();
-    let selection = &mut ui.visuals_mut().selection;
-    selection.bg_fill = accent.gamma_multiply(SELECTED_FILL);
-    selection.stroke.color = accent;
-}
-
-/// A switch with one button per choice, like `POLY | MONO`, with the current one lit
-/// up. Every choice is always visible, so you can see what else there is. Hovering
-/// shows the full name ("Mono (legato)") in the readout box.
-fn switch<T: Enum + PartialEq + Copy + 'static>(
-    ui: &mut egui::Ui,
-    param: &EnumParam<T>,
-    setter: &ParamSetter,
-    choices: &[(T, &str)],
-) {
-    let current = param.value();
-    ui.add_enabled_ui(!in_mod_mode(ui), |ui| {
-        // A thin outline around both halves, so they read as one switch. Flush with the
-        // buttons and as round as the chips, so the lit one fills right up to it.
-        let radius = ui.visuals().widgets.inactive.corner_radius;
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0, FAINT))
-            .corner_radius(radius)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    accent_selection(ui);
-                    for &(choice, label) in choices {
-                        let response = ui.selectable_label(current == choice, label);
-                        if response.clicked() && current != choice {
-                            set(setter, param, choice);
-                        }
-                        crate::readout::report(ui, param, &response);
-                    }
-                });
-            });
-    });
-}
-
-/// `‹ value ›` buttons that step through an enum's options in order. Stops at the
-/// first and last option instead of wrapping around.
-fn stepper<T: Enum + PartialEq + 'static>(
-    ui: &mut egui::Ui,
-    param: &EnumParam<T>,
-    setter: &ParamSetter,
-) {
-    let current = param.value().to_index();
-    let last = T::variants().len() - 1;
-    ui.add_enabled_ui(!in_mod_mode(ui), |ui| ui.horizontal(|ui| {
-        if ui
-            .add_enabled(current > 0, egui::Button::new("‹"))
-            .clicked()
-        {
-            set(setter, param, T::from_index(current - 1));
-        }
-        // A fixed-width name, so the › button doesn't jump around as the text changes.
-        ui.add_sized([80.0, 18.0], egui::Label::new(T::variants()[current]));
-        if ui
-            .add_enabled(current < last, egui::Button::new("›"))
-            .clicked()
-        {
-            set(setter, param, T::from_index(current + 1));
-        }
-    }));
-}
