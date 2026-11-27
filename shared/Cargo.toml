@@ -1,0 +1,8 @@
+[package]
+name = "shared"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Must match the egui version nice-plug-egui is built on (same as the plugins).
+egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }

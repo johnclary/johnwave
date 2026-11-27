@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace]
-members = ["xtask"]
+members = ["xtask", "shared"]
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -20,6 +20,7 @@ required-features = ["standalone"]
 standalone = ["nice-plug/standalone"]
 
 [dependencies]
+shared = { path = "shared" }
 nice-plug = "0.4.2"
 nice-plug-egui = "0.6.0"
 # Must match the egui version nice-plug-egui is built on.
