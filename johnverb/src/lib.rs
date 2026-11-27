@@ -8,6 +8,7 @@
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use std::num::NonZeroU32;
+use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
 
 mod editor;
@@ -68,6 +69,11 @@ pub struct JohnverbParams {
     pub filter1: FilterParams,
     #[nested(id_prefix = "f2", group = "Filter 2")]
     pub filter2: FilterParams,
+
+    // Window state, saved with the project but not a parameter: not automatable or undoable.
+    /// Which filter the Filters panel shows: `editor::FILTER_TAB_1` or `FILTER_TAB_2`.
+    #[persist = "filter_tab"]
+    pub filter_tab: Arc<AtomicU8>,
 }
 
 /// One filter's controls, like the synth's.
@@ -204,6 +210,7 @@ impl Default for JohnverbParams {
             // the tail from going muddy, and a high cut to keep it from fizzing.
             filter1: FilterParams::new(1, FilterType::HighPass, 150.0),
             filter2: FilterParams::new(2, FilterType::LowPass, 8_000.0),
+            filter_tab: Arc::new(AtomicU8::new(editor::FILTER_TAB_1)),
         }
     }
 }
