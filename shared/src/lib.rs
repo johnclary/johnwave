@@ -2,6 +2,7 @@
 //! the DSP and widgets that more than one plugin uses).
 
 pub mod crush;
+pub mod delay;
 pub mod filter;
 pub mod knob;
 pub mod lfo;
