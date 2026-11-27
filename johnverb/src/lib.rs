@@ -2,7 +2,8 @@
 //! synth (the `shared` crate).
 //!
 //! Stereo in, stereo out, no MIDI. The reverb itself is a Dattorro plate (`plate.rs`),
-//! built from `shared::delay`. Five knobs: Pre-delay, Size, Decay, Damping and Mix.
+//! built from `shared::delay`. Five knobs: Pre-delay, Size, Decay, Damping and Mix. Two
+//! filters on the reverb only (`filters.rs`) sit before or after the plate.
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
@@ -10,9 +11,13 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 mod editor;
+mod filters;
 mod plate;
 use editor::JohnverbEditor;
+use filters::{FilterChain, FilterPlace, FilterSettings};
 use plate::{Plate, PlateSettings, MAX_PREDELAY_MS, MAX_SIZE, MIN_SIZE};
+use shared::fade::SwitchFade;
+use shared::filter::{FilterSlope, FilterType};
 
 pub struct Johnverb {
     params: Arc<JohnverbParams>,
@@ -20,6 +25,13 @@ pub struct Johnverb {
     /// lines are sized in samples.
     plate: Plate,
     sample_rate: f32,
+    /// The two filters, used before or after the plate.
+    filters: FilterChain,
+    /// The filters' ON switches, as fades.
+    filter1_fade: SwitchFade,
+    filter2_fade: SwitchFade,
+    /// Where the filters were last block, to notice Pre/Post flipping.
+    place: FilterPlace,
     /// The window's size, and whether it's open. Shared with nice-plug-egui.
     editor_state: Arc<EguiEditorState>,
     /// Lets the audio side ask the window to redraw. Unused so far, but `create_egui_editor`
@@ -47,6 +59,81 @@ pub struct JohnverbParams {
     /// How much of the reverb you hear: 0% is only the dry signal, 100% only the wet.
     #[id = "mix"]
     pub mix: FloatParam,
+
+    /// Where the filters sit: before the plate or after it.
+    #[id = "filter_place"]
+    pub filter_place: EnumParam<FilterPlace>,
+    /// The two filters, Filter 1 into Filter 2. Off by default.
+    #[nested(id_prefix = "f1", group = "Filter 1")]
+    pub filter1: FilterParams,
+    #[nested(id_prefix = "f2", group = "Filter 2")]
+    pub filter2: FilterParams,
+}
+
+/// One filter's controls, like the synth's.
+#[derive(Params)]
+pub struct FilterParams {
+    #[id = "on"]
+    pub on: BoolParam,
+    /// Low-pass, high-pass, band-pass or notch.
+    #[id = "type"]
+    pub kind: EnumParam<FilterType>,
+    /// 12 dB/octave (one stage) or 24 dB/octave (two, steeper).
+    #[id = "slope"]
+    pub slope: EnumParam<FilterSlope>,
+    /// Cutoff in Hz.
+    #[id = "cutoff"]
+    pub cutoff: FloatParam,
+    /// Peak at the cutoff: 0 = none, 1 = strong ringing.
+    #[id = "res"]
+    pub resonance: FloatParam,
+    /// How hard the sound is pushed into the filter: 0 = clean, 1 = thick and gritty.
+    #[id = "drive"]
+    pub drive: FloatParam,
+}
+
+impl FilterParams {
+    /// Filter `number`'s controls (names like "F1 Cutoff", so the DAW can tell the two
+    /// apart), starting as `kind` at `cutoff_hz` for when it's switched on. The ranges
+    /// match the synth's filter, so the knobs feel the same in both.
+    fn new(number: usize, kind: FilterType, cutoff_hz: f32) -> Self {
+        let name = |what: &str| format!("F{number} {what}");
+        Self {
+            on: BoolParam::new(name("On"), false),
+            kind: EnumParam::new(name("Type"), kind),
+            slope: EnumParam::new(name("Slope"), FilterSlope::Db12),
+            cutoff: FloatParam::new(
+                name("Cutoff"),
+                cutoff_hz,
+                FloatRange::Skewed { min: 20.0, max: 20_000.0, factor: FloatRange::skew_factor(-2.0) },
+            )
+            .with_smoother(SmoothingStyle::Logarithmic(20.0))
+            .with_value_to_string(formatters::v2s_f32_hz_then_khz(0))
+            .with_string_to_value(formatters::s2v_f32_hz_then_khz()),
+            resonance: FloatParam::new(name("Resonance"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+            drive: FloatParam::new(name("Drive"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+        }
+    }
+
+    /// This sample's settings, `amount` being how far it's switched on.
+    fn next(&self, amount: f32) -> FilterSettings {
+        FilterSettings {
+            amount,
+            kind: self.kind.value(),
+            slope: self.slope.value(),
+            cutoff_hz: self.cutoff.smoothed.next(),
+            resonance: self.resonance.smoothed.next(),
+            drive: self.drive.smoothed.next(),
+        }
+    }
 }
 
 impl Default for Johnverb {
@@ -56,6 +143,10 @@ impl Default for Johnverb {
             // Replaced in `activate()` once the real sample rate is known.
             plate: Plate::new(DEFAULT_SAMPLE_RATE),
             sample_rate: DEFAULT_SAMPLE_RATE,
+            filters: FilterChain::default(),
+            filter1_fade: SwitchFade::default(),
+            filter2_fade: SwitchFade::default(),
+            place: FilterPlace::Post,
             editor_state: editor::default_state(),
             repaint: RepaintNotifier::new(),
         }
@@ -107,6 +198,12 @@ impl Default for JohnverbParams {
                 .with_unit("%")
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
+            // After the plate by default: cutoff sweeps act at once on the tail.
+            filter_place: EnumParam::new("Filter Place", FilterPlace::Post),
+            // The usual reverb starting point once they're switched on: a low cut to keep
+            // the tail from going muddy, and a high cut to keep it from fizzing.
+            filter1: FilterParams::new(1, FilterType::HighPass, 150.0),
+            filter2: FilterParams::new(2, FilterType::LowPass, 8_000.0),
         }
     }
 }
@@ -161,6 +258,11 @@ impl Plugin for Johnverb {
     /// Playback restarted: empty the tail so the old one doesn't play on.
     fn reset(&mut self) {
         self.plate.clear();
+        self.filters.reset();
+        // Start at the switches' positions, with no fade.
+        self.filter1_fade.reset(self.params.filter1.on.value());
+        self.filter2_fade.reset(self.params.filter2.on.value());
+        self.place = self.params.filter_place.value();
     }
 
     fn process(
@@ -170,6 +272,16 @@ impl Plugin for Johnverb {
         _context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let p = &self.params;
+        self.filter1_fade.update(p.filter1.on.value(), self.sample_rate);
+        self.filter2_fade.update(p.filter2.on.value(), self.sample_rate);
+        // Pre/Post flipped: the filters' memory belongs to the signal they were on.
+        let place = p.filter_place.value();
+        if place != self.place {
+            self.filters.reset();
+            self.place = place;
+        }
+        let sample_rate = self.sample_rate;
+
         // An effect works in place: each sample in the buffer arrives as the input and is
         // overwritten with the output. The layout is always stereo, so two channels.
         for mut channel_samples in buffer.iter_samples() {
@@ -180,11 +292,27 @@ impl Plugin for Johnverb {
                 size: p.size.smoothed.next(),
             };
             let mix = p.mix.smoothed.next();
+            let f1 = p.filter1.next(self.filter1_fade.next());
+            let f2 = p.filter2.next(self.filter2_fade.next());
             // `get_mut` gives `None` for a channel that isn't there, so a missing one
             // reads as silence and isn't written.
             let dry_l = channel_samples.get_mut(0).map_or(0.0, |s| *s);
             let dry_r = channel_samples.get_mut(1).map_or(0.0, |s| *s);
-            let (wet_l, wet_r) = self.plate.process(dry_l, dry_r, settings);
+            let (wet_l, wet_r) = match place {
+                // The plate takes a mono input anyway, so Pre filters that once.
+                FilterPlace::Pre => {
+                    let mono = (dry_l + dry_r) * 0.5;
+                    let mono = self.filters.process(0, mono, f1, f2, sample_rate);
+                    self.plate.process(mono, mono, settings)
+                }
+                FilterPlace::Post => {
+                    let (l, r) = self.plate.process(dry_l, dry_r, settings);
+                    (
+                        self.filters.process(0, l, f1, f2, sample_rate),
+                        self.filters.process(1, r, f1, f2, sample_rate),
+                    )
+                }
+            };
             if let Some(s) = channel_samples.get_mut(0) {
                 *s = dry_l * (1.0 - mix) + wet_l * mix;
             }

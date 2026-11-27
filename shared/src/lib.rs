@@ -3,6 +3,7 @@
 
 pub mod crush;
 pub mod delay;
+pub mod fade;
 pub mod filter;
 pub mod knob;
 pub mod lfo;
