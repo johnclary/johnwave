@@ -3,21 +3,19 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
-mod crush;
 mod editor;
 mod env;
-mod filter;
 mod knob;
-mod lfo;
 mod modulation;
 mod notes;
 mod osc;
-mod readout;
 mod screen;
 mod spectrum;
 mod trail;
 mod unison;
 mod voice;
+// Shared with the other plugins; imported at the crate root so `crate::filter` etc. still work.
+use shared::{crush, filter, lfo, readout};
 use env::AdsrSettings;
 use filter::{FilterSlope, FilterType};
 use lfo::{Lfo, SyncDivision};

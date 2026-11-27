@@ -127,11 +127,7 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect) {
     let entry = ui.data(|d| d.get_temp::<Entry>(note_id()));
     let painter = ui.painter_at(rect);
 
-    crate::editor::screen_frame(
-        &painter,
-        rect,
-        crate::editor::FAINT,
-    );
+    crate::theme::screen_frame(&painter, rect, crate::theme::FAINT);
 
     let (name, value) = match &entry {
         Some(e) => (e.name.to_uppercase(), e.value.as_str()),
@@ -144,7 +140,7 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect) {
         egui::Align2::LEFT_CENTER,
         name,
         egui::FontId::monospace(NAME_SIZE),
-        crate::editor::accent().gamma_multiply(crate::editor::READOUT_NAME),
+        crate::theme::accent().gamma_multiply(crate::theme::READOUT_NAME),
     );
     // Monospaced, so the digits don't shuffle sideways while you drag. The accent, like the
     // knob arcs. If the value is too long to fit beside the name, it's drawn smaller
@@ -165,6 +161,6 @@ pub fn draw(ui: &egui::Ui, rect: egui::Rect) {
         egui::Align2::RIGHT_CENTER,
         value,
         egui::FontId::monospace(size),
-        crate::editor::accent(),
+        crate::theme::accent(),
     );
 }

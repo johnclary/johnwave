@@ -63,3 +63,13 @@ pub const MOD_COLOR: egui::Color32 = egui::Color32::from_rgb(0, 255, 251);
 
 /// Hue is a position on the colour wheel, 0..1 (0 = red, ⅓ = green, ½ = cyan, ⅔ = blue).
 pub const ACCENT_HUE: f32 = 0.9;
+
+/// The thin rounded border shared by the oscillator display and the readout box.
+pub fn screen_frame(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    painter.rect_stroke(
+        rect.shrink(0.5),
+        4.0,
+        egui::Stroke::new(1.0, color),
+        egui::StrokeKind::Inside,
+    );
+}

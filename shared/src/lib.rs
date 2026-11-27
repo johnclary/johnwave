@@ -1,4 +1,8 @@
 //! Code shared by the plugins in this workspace: the UI kit's colours (and, step by step,
 //! the DSP and widgets that more than one plugin uses).
 
+pub mod crush;
+pub mod filter;
+pub mod lfo;
+pub mod readout;
 pub mod theme;

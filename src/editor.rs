@@ -1052,16 +1052,6 @@ const SCREEN_CYCLES: f32 = 2.0;
 /// Space between a screen's border and what's drawn inside it.
 const SCREEN_PADDING: f32 = 8.0;
 
-/// The thin rounded border shared by the oscillator display and the readout box.
-pub fn screen_frame(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
-    painter.rect_stroke(
-        rect.shrink(0.5),
-        4.0,
-        egui::Stroke::new(1.0, color),
-        egui::StrokeKind::Inside,
-    );
-}
-
 /// The waves beside the Shape knobs are squares as wide as a knob's circle.
 const KNOB_WAVE_SIZE: f32 = 44.0;
 /// The LFO's wave draws its square with a tiny ramp on each edge, like the real one.
