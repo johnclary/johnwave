@@ -37,6 +37,8 @@ pub fn default_state() -> Arc<EguiEditorState> {
 // plugins built on the same UI kit match. Re-exported here so `crate::editor::TEXT` etc. still work.
 pub use shared::theme::*;
 use crate::widgets::*;
+use crate::freq_view::{SpectrumStyle, FREQ_HIGH, FREQ_LOW};
+use crate::neon::*;
 
 pub struct JohnwaveEditor {
     /// The same parameters the audio thread reads. `Arc` means both sides share one copy.
@@ -787,54 +789,12 @@ fn freq_view(
     spectrum: &Spectrum,
     sample_rate: f32,
 ) {
-    // Where a frequency sits across, 0..1, and how a level in dB maps to a line value.
-    let across = |hz: f32| (hz / FREQ_LOW).log2() / (FREQ_HIGH / FREQ_LOW).log2();
-    let v_of_db = |db: f32| {
-        let middle = (DB_TOP + DB_BOTTOM) / 2.0;
-        ((db - middle) / ((DB_TOP - DB_BOTTOM) / 2.0)).clamp(-1.0, 1.0)
-    };
+    crate::freq_view::grid(painter, rect);
 
-    // Faint gridlines: 0 dB (unchanged) across, and 100 Hz, 1 kHz and 10 kHz up, each
-    // with a tiny label at the bottom.
-    let grid = egui::Stroke::new(1.0, GRID);
-    let zero_y = line_y(rect, v_of_db(0.0));
-    painter.line_segment([egui::pos2(rect.left(), zero_y), egui::pos2(rect.right(), zero_y)], grid);
-    let label_font = egui::FontId::proportional(FREQ_LABEL_SIZE);
-    for (hz, label) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
-        let x = rect.left() + across(hz) * rect.width();
-        painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], grid);
-        painter.text(
-            egui::pos2(x + 2.0, rect.bottom()),
-            egui::Align2::LEFT_BOTTOM,
-            label,
-            label_font.clone(),
-            FAINT,
-        );
-    }
-
-    // The spectrum, behind the curve. Its levels are of the sound itself (0 dBFS is a
-    // full-scale sine), not how much the filter changes it, so it has its own scale:
-    // 0 dBFS at the top, SPECTRUM_BOTTOM at the bottom. A soft filled hill in OUT's
-    // white, with a thin glowing edge along the top.
+    // The spectrum, behind the curve: a soft filled hill in OUT's colour.
     if let Some(levels) = spectrum.levels().filter(|_| p.screen_spectrum.load(Ordering::Relaxed)) {
-        let v_of = |db: f32| (2.0 * (db - SPECTRUM_BOTTOM) / -SPECTRUM_BOTTOM - 1.0).clamp(-1.0, 1.0);
-        let level_at = |x: f32| levels[((x * levels.len() as f32) as usize).min(levels.len() - 1)];
-        // The fill: a strip of triangles between the top edge and the bottom, each
-        // column's two corners meeting the next column's.
-        let fill = OUT_COLOR.gamma_multiply(SPECTRUM_FILL);
-        let mut mesh = egui::Mesh::default();
-        for (c, &db) in levels.iter().enumerate() {
-            let x = rect.left() + (c as f32 + 0.5) / levels.len() as f32 * rect.width();
-            mesh.colored_vertex(egui::pos2(x, line_y(rect, v_of(db))), fill);
-            mesh.colored_vertex(egui::pos2(x, rect.bottom()), fill);
-            if c > 0 {
-                let i = 2 * c as u32;
-                mesh.add_triangle(i - 2, i - 1, i);
-                mesh.add_triangle(i - 1, i + 1, i);
-            }
-        }
-        painter.add(mesh);
-        neon_curve(painter, rect, |x| v_of(level_at(x)), levels.len(), OUT_COLOR.gamma_multiply(SPECTRUM_EDGE), 1.0, OUT_GLOW);
+        let style = SpectrumStyle { color: OUT_COLOR, fill: SPECTRUM_FILL, edge: SPECTRUM_EDGE, glow: OUT_GLOW };
+        crate::freq_view::spectrum(painter, rect, levels, style);
     }
 
     if p.screen_filter.load(Ordering::Relaxed) {
@@ -858,33 +818,14 @@ fn freq_view(
             };
             (settings, p.filter_parallel.value())
         });
-        let curve = |x: f32| {
-            let hz = FREQ_LOW * (FREQ_HIGH / FREQ_LOW).powf(x);
-            let gain = crate::filter::combined_response(filter1, filter2, hz, sample_rate);
-            // 20·log10 turns a gain into decibels. The tiny floor keeps a notch's
-            // silent middle from being minus infinity.
-            v_of_db(20.0 * gain.max(1e-6).log10())
-        };
-        neon_curve(painter, rect, curve, FREQ_STEPS, accent(), 2.0, 1.0);
+        let gain = |hz| crate::filter::combined_response(filter1, filter2, hz, sample_rate);
+        crate::freq_view::filter_curve(painter, rect, gain, accent());
     }
 }
 
-/// The FREQ view's range across, in Hz.
-const FREQ_LOW: f32 = 20.0;
-const FREQ_HIGH: f32 = 20_000.0;
-/// Its range up the side, in dB. 0 dB (unchanged) sits 40% of the way down, leaving
-/// room above for a resonant peak (up to +20 dB) and below for the cut.
-const DB_TOP: f32 = 24.0;
-const DB_BOTTOM: f32 = -36.0;
-/// Segments in the filter curve: enough to catch a sharp resonant peak.
-const FREQ_STEPS: usize = 400;
-/// The spectrum's scale up the side: 0 dBFS at the top down to this, in dBFS.
-const SPECTRUM_BOTTOM: f32 = -90.0;
 /// How bright the spectrum's fill and its top edge are, so the filter curve stands out.
 const SPECTRUM_FILL: f32 = 0.15;
 const SPECTRUM_EDGE: f32 = 0.6;
-/// The frequency labels' text size.
-const FREQ_LABEL_SIZE: f32 = 9.0;
 
 /// How many points the OUT line is made of. About one per screen point across.
 const OUT_POINTS: usize = 240;
@@ -1041,76 +982,6 @@ fn wave_line(
     neon_line(painter, rect, |x| wave((x * cycles).fract()), color, thickness);
 }
 
-/// How many segments a line across `rect` is made of: one per 2 screen points across is
-/// plenty for a smooth line.
-fn line_steps(rect: egui::Rect) -> usize {
-    ((rect.width() / 2.0) as usize).max(8)
-}
-
-/// Draw `curve` (0..1 across `rect` in, -1..1 out) as a neon line `thickness` wide.
-/// Shared by the oscillator screen and the knob waves so they look alike.
-fn neon_line(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    curve: impl Fn(f32) -> f32,
-    color: egui::Color32,
-    thickness: f32,
-) {
-    neon_line_glow(painter, rect, curve, color, thickness, 1.0);
-}
-
-/// The thickest line ever drawn, which sets how much room lines leave for their glow.
-const THICKEST_LINE: f32 = 2.0;
-
-/// Where a line's value `v` (-1 at the bottom, 1 at the top) lands in `rect`. It leaves
-/// room top and bottom so the glow isn't cut off. The room is the same for every line,
-/// however thick, so lines of different thicknesses share one scale and land on top of
-/// each other when they match.
-fn line_y(rect: egui::Rect, v: f32) -> f32 {
-    let half_height = rect.height() / 2.0 - (THICKEST_LINE * 2.2 / 2.0 + 1.5);
-    rect.center().y - v * half_height
-}
-
-/// `neon_line` with its glow scaled by `glow` (1 = the usual).
-fn neon_line_glow(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    curve: impl Fn(f32) -> f32,
-    color: egui::Color32,
-    thickness: f32,
-    glow: f32,
-) {
-    neon_curve(painter, rect, curve, line_steps(rect), color, thickness, glow);
-}
-
-/// `neon_line_glow` made of `steps` segments, for curves with detail finer than the
-/// usual spacing (like a sharp resonant peak).
-fn neon_curve(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    curve: impl Fn(f32) -> f32,
-    steps: usize,
-    color: egui::Color32,
-    thickness: f32,
-    glow: f32,
-) {
-    // Two wide, faint copies of the line underneath make the glow.
-    let glow = [(thickness * 2.2, 0.10 * glow), (thickness * 1.5, 0.25 * glow)];
-    let points: Vec<egui::Pos2> = (0..=steps)
-        .map(|i| {
-            let x = i as f32 / steps as f32;
-            egui::pos2(rect.left() + x * rect.width(), line_y(rect, curve(x)))
-        })
-        .collect();
-
-    for (width, strength) in glow {
-        painter.add(egui::Shape::line(
-            points.clone(),
-            egui::Stroke::new(width, color.gamma_multiply(strength)),
-        ));
-    }
-    painter.add(egui::Shape::line(points, egui::Stroke::new(thickness, color)));
-}
 
 /// How far the screen's colour drifts round the wheel as Shape goes from sine to square.
 /// Keep it small so it still reads as the accent. Negative drifts the other way.

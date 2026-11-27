@@ -16,7 +16,7 @@ mod unison;
 mod voice;
 // Shared with the other plugins; imported at the crate root so `crate::filter` etc. still work.
 use shared::fade::SwitchFade;
-use shared::{crush, filter, knob, lfo, readout, theme, widgets};
+use shared::{crush, filter, freq_view, knob, lfo, neon, readout, theme, widgets};
 use env::AdsrSettings;
 use filter::{FilterSlope, FilterType};
 use lfo::{Lfo, SyncDivision};
