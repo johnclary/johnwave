@@ -1286,6 +1286,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "johnverb"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "nice-plug",
+ "nice-plug-egui",
+ "shared",
+]
+
+[[package]]
 name = "johnwave"
 version = "0.1.0"
 dependencies = [
@@ -2433,6 +2443,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "nice-plug",
+ "nice-plug-egui",
 ]
 
 [[package]]

@@ -37,22 +37,6 @@ pub fn default_state() -> Arc<EguiEditorState> {
 // plugins built on the same UI kit match. Re-exported here so `crate::editor::TEXT` etc. still work.
 pub use shared::theme::*;
 
-/// Hand the palette's base colours to egui, so its own text and buttons use them.
-fn apply_palette(ctx: &egui::Context, frame: &mut Frame) {
-    frame.set_clear_color(BACKGROUND.into());
-    ctx.all_styles_mut(|style| {
-        let widgets = &mut style.visuals.widgets;
-        widgets.noninteractive.fg_stroke.color = TEXT;
-        widgets.inactive.fg_stroke.color = CHIP_TEXT;
-        widgets.hovered.fg_stroke.color = CHIP_TEXT_HOVER;
-        widgets.active.fg_stroke.color = CHIP_TEXT_PRESSED;
-        widgets.inactive.weak_bg_fill = BUTTON_FILL;
-        widgets.hovered.weak_bg_fill = CHIP_HOVER_FILL;
-        widgets.active.weak_bg_fill = CHIP_PRESSED_FILL;
-        style.visuals.weak_text_color = Some(MUTED_TEXT);
-    });
-}
-
 pub struct JohnwaveEditor {
     /// The same parameters the audio thread reads. `Arc` means both sides share one copy.
     params: Arc<SynthParams>,
@@ -112,7 +96,7 @@ impl NiceEguiApp for JohnwaveEditor {
         nice_gui_ctx: GuiContext,
         frame: &mut Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
-        apply_palette(&egui_ctx, frame);
+        crate::theme::apply_palette(&egui_ctx, frame);
         self.gui_context = Some(nice_gui_ctx);
         Ok(())
     }

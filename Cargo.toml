@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace]
-members = ["xtask", "shared"]
+members = ["xtask", "shared", "johnverb"]
 
 [lib]
 crate-type = ["cdylib", "lib"]

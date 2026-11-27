@@ -73,3 +73,19 @@ pub fn screen_frame(painter: &egui::Painter, rect: egui::Rect, color: egui::Colo
         egui::StrokeKind::Inside,
     );
 }
+
+/// Hand the palette's base colours to egui, so its own text and buttons use them.
+pub fn apply_palette(ctx: &egui::Context, frame: &mut nice_plug_egui::Frame) {
+    frame.set_clear_color(BACKGROUND.into());
+    ctx.all_styles_mut(|style| {
+        let widgets = &mut style.visuals.widgets;
+        widgets.noninteractive.fg_stroke.color = TEXT;
+        widgets.inactive.fg_stroke.color = CHIP_TEXT;
+        widgets.hovered.fg_stroke.color = CHIP_TEXT_HOVER;
+        widgets.active.fg_stroke.color = CHIP_TEXT_PRESSED;
+        widgets.inactive.weak_bg_fill = BUTTON_FILL;
+        widgets.hovered.weak_bg_fill = CHIP_HOVER_FILL;
+        widgets.active.weak_bg_fill = CHIP_PRESSED_FILL;
+        style.visuals.weak_text_color = Some(MUTED_TEXT);
+    });
+}
