@@ -8,7 +8,7 @@
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use std::num::NonZeroU32;
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 mod editor;
@@ -26,6 +26,9 @@ pub struct Johnverb {
     /// lines are sized in samples.
     plate: Plate,
     sample_rate: f32,
+    /// The sample rate again, for the window: the FREQ curve depends on it. An atomic, so
+    /// the audio side can set it while the window reads it.
+    shared_sample_rate: Arc<AtomicF32>,
     /// The two filters, used before or after the plate.
     filters: FilterChain,
     /// The filters' ON switches, as fades.
@@ -149,6 +152,7 @@ impl Default for Johnverb {
             // Replaced in `activate()` once the real sample rate is known.
             plate: Plate::new(DEFAULT_SAMPLE_RATE),
             sample_rate: DEFAULT_SAMPLE_RATE,
+            shared_sample_rate: Arc::new(AtomicF32::new(DEFAULT_SAMPLE_RATE)),
             filters: FilterChain::default(),
             filter1_fade: SwitchFade::default(),
             filter2_fade: SwitchFade::default(),
@@ -245,7 +249,7 @@ impl Plugin for Johnverb {
             self.editor_state.clone(),
             self.repaint.clone(),
             EguiNiceSettings::new().with_tile("johnverb"),
-            JohnverbEditor::new(self.params.clone()),
+            JohnverbEditor::new(self.params.clone(), self.shared_sample_rate.clone()),
         )
     }
 
@@ -258,6 +262,7 @@ impl Plugin for Johnverb {
         _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate;
+        self.shared_sample_rate.store(self.sample_rate, Ordering::Relaxed);
         self.plate = Plate::new(self.sample_rate);
         true
     }

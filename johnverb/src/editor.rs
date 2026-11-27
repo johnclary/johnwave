@@ -1,5 +1,5 @@
 //! johnverb's window: the title and readout box in the header, then a Reverb panel and a
-//! Filters panel. Built from the shared UI kit (`shared::knob`, `shared::widgets`,
+//! Filters panel, which ends with a FREQ curve of the filters' combined response. Built from the shared UI kit (`shared::knob`, `shared::widgets`,
 //! `shared::readout`, `shared::theme`), so it looks like the synth. Like the synth's
 //! window, it only reads and sets parameters.
 
@@ -7,9 +7,9 @@ use crate::filters::FilterPlace;
 use crate::{FilterParams, JohnverbParams};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
-use nice_plug::prelude::ParamSetter;
+use nice_plug::prelude::{AtomicF32, ParamSetter};
 use nice_plug_egui::{EguiEditorState, Frame, NiceEguiApp};
-use shared::filter::{FilterSlope, FilterType};
+use shared::filter::{combined_response, CurveSettings, FilterSlope, FilterType};
 use shared::knob::Knob;
 use shared::theme;
 use shared::widgets::{glow_title, knob_row, panel, switch, tabs, toggle_button, Tab, KNOB_GAP, KNOB_SIZE, PANEL_PADDING_X};
@@ -27,11 +27,18 @@ const PANEL_WIDTH: f32 = KNOBS * KNOB_SIZE + (KNOBS - 1.0) * KNOB_GAP + 2.0 * PA
 /// The readout box's height. It fills the header to the right of the title.
 const READOUT_HEIGHT: f32 = 30.0;
 
+/// The FREQ curve's box: as wide as the panel's contents, this tall, and this far below
+/// the switches.
+const CURVE_HEIGHT: f32 = 72.0;
+const CURVE_GAP: f32 = 8.0;
+/// Space between the curve box's frame and the curve.
+const CURVE_PADDING: f32 = 4.0;
+
 /// Window size in points. Wide enough for the panels; tall enough for the header and
-/// both panels. Estimated, not measured: if the bottom is cut off or there's a gap, this
-/// is the number to change.
+/// both panels. 330 fitted everything above the curve (checked in Ableton); the curve's
+/// box and gap go on top, plus egui's usual spacing between rows.
 const WIDTH: f64 = (PANEL_WIDTH + 2.0 * MARGIN_X) as f64;
-const HEIGHT: f64 = 330.0;
+const HEIGHT: f64 = 330.0 + (CURVE_GAP + CURVE_HEIGHT + 3.0) as f64;
 
 /// Which filter the Filters panel shows (`JohnverbParams::filter_tab`).
 pub const FILTER_TAB_1: u8 = 0;
@@ -43,13 +50,15 @@ pub fn default_state() -> Arc<EguiEditorState> {
 
 pub struct JohnverbEditor {
     params: Arc<JohnverbParams>,
+    /// The host's sample rate, set by the audio side, for the FREQ curve.
+    sample_rate: Arc<AtomicF32>,
     /// How the window talks to the host. Only there while the window is open.
     gui_context: Option<GuiContext>,
 }
 
 impl JohnverbEditor {
-    pub fn new(params: Arc<JohnverbParams>) -> Self {
-        Self { params, gui_context: None }
+    pub fn new(params: Arc<JohnverbParams>, sample_rate: Arc<AtomicF32>) -> Self {
+        Self { params, sample_rate, gui_context: None }
     }
 
     fn contents(&self, ui: &mut egui::Ui, setter: &ParamSetter) {
@@ -142,6 +151,45 @@ impl JohnverbEditor {
         ui.add_enabled_ui(any_on, |ui| {
             switch(ui, &p.filter_place, setter, &[(FilterPlace::Pre, "PRE"), (FilterPlace::Post, "POST")]);
         });
+
+        ui.add_space(CURVE_GAP);
+        self.freq_curve(ui);
+    }
+
+    /// The FREQ curve: both filters' combined response, whichever are on (a flat, dim
+    /// line at 0 dB while neither is). It shows the knobs' settings; drive isn't part of
+    /// it, since drive adds saturation rather than changing which frequencies get through.
+    fn freq_curve(&self, ui: &mut egui::Ui) {
+        let p = &self.params;
+        let size = egui::vec2(ui.available_width(), CURVE_HEIGHT);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        theme::screen_frame(&painter, rect, theme::FAINT);
+        let view = rect.shrink(CURVE_PADDING);
+        shared::freq_view::grid(&painter, view);
+
+        let curve = |f: &FilterParams| {
+            f.on.value().then(|| CurveSettings {
+                kind: f.kind.value(),
+                slope: f.slope.value(),
+                cutoff_hz: f.cutoff.value(),
+                resonance: f.resonance.value(),
+            })
+        };
+        let (f1, f2) = (curve(&p.filter1), curve(&p.filter2));
+        let sample_rate = self.sample_rate.load(Ordering::Relaxed);
+        // The filters run in series, so the response is Filter 1's times Filter 2's.
+        let gain = |hz| match (f1, f2) {
+            (Some(a), b) => combined_response(a, b.map(|b| (b, false)), hz, sample_rate),
+            (None, Some(b)) => combined_response(b, None, hz, sample_rate),
+            (None, None) => 1.0,
+        };
+        let color = if f1.is_some() || f2.is_some() {
+            theme::accent()
+        } else {
+            theme::accent().gamma_multiply(theme::ARC_OFF)
+        };
+        shared::freq_view::filter_curve(&painter, view, gain, color);
     }
 }
 
