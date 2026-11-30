@@ -8,6 +8,8 @@ A stereo plate reverb (CLAP + VST3), the companion effect to the
 - **Filters:** two filters on the reverb only (off by default), placed before or
   after the plate, with a FREQ curve showing their combined response
 
+![reverb-image](/johnverb/docs/images/johnverb_1.jpg)
+
 ## Build
 
 ```sh

@@ -4,6 +4,8 @@ A stereo filter-bank vocoder (CLAP + VST3), a companion effect to the
 [johnwave](/README.md) synth. It's built from the same UI kit and DSP, in the
 `shared` crate.
 
+![vocoder-image](/johncoder/docs/images/johncoder_1.jpg)
+
 johncoder makes no sound of its own. It takes two signals from the DAW: the
 **carrier** (usually a synth), whose pitch and tone you hear, and the
 **modulator** (usually a voice), whose changing spectrum shapes it. One comes in
