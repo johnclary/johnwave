@@ -6,7 +6,12 @@ A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https
 
 ## Getting started
 
-* Check out the [user manual](/johnwave/docs/user_manual.md)
+Head to the [releases](/releases) page to download the latest VST3 and CLAP binaries for Apple Silicon. 
+
+If you're on another platform you'll need to build them yourself. It's not that hard — see the [requirements](#requirements).
+
+
+The synth has a [user manual](/johnwave/docs/user_manual.md).
 
 ## What's in this repo
 
@@ -108,10 +113,7 @@ cp -R target/bundled/johnwave.vst3 ~/Library/Audio/Plug-Ins/VST3/
 cp -R target/bundled/johnwave.clap ~/Library/Audio/Plug-Ins/CLAP/
 ```
 
-Then rescan in your DAW. In Ableton: **Settings → Plug-Ins → Rescan**.
-
-For quick iteration you can skip copying: point Ableton's custom VST3
-folder at `target/bundled` and just rebuild + rescan.
+Then rescan in your DAW.
 
 ## Todo
 

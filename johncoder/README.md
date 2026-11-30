@@ -21,14 +21,6 @@ on the track johncoder sits on, the other through its sidechain.
 - **Carrier MAIN / SIDE:** which input is the carrier.
 - **Meters:** one bar per band, showing the modulator's level in each.
 
-## Using it in Ableton
-
-1. Put johncoder on the synth track (play chords; bright pads and saws work best).
-2. In johncoder's title bar, open the sidechain section and pick the vocal track
-   as its input.
-3. Leave **Carrier** on **MAIN**. To work the other way round, with johncoder
-   on the vocal track and the synth in the sidechain, switch it to **SIDE**.
-
 ## Build
 
 ```sh
