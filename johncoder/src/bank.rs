@@ -9,7 +9,9 @@
 //!
 //! The band centres are spaced evenly in pitch (log-spaced) from Low to High, and each
 //! band is as wide as the gap to its neighbours times Width, so the bands meet at any
-//! count. Everything is sized for `MAX_BANDS` up front so the audio thread never
+//! count. Formant moves the carrier's bands up or down in pitch while the modulator's
+//! stay put: each vowel then lands higher or lower on the carrier, which makes the voice
+//! sound smaller (up) or bigger (down) without changing the notes. Everything is sized for `MAX_BANDS` up front so the audio thread never
 //! allocates.
 
 use shared::filter::{BandPass, BandPassCoefs};
@@ -17,11 +19,13 @@ use shared::filter::{BandPass, BandPassCoefs};
 /// The most bands the bank can run.
 pub const MAX_BANDS: usize = 32;
 
-/// Overall gain on the vocoded sound at Width 1. A band-pass keeps only a slice of each
+/// Overall gain on the vocoded sound at 16 bands and Width 1. A band-pass keeps only a slice of each
 /// signal, and the envelope is the modulator's slice again, so the raw result is much
 /// quieter than either input; this brings it back to roughly the carrier's level (see
-/// the `noise_in_noise_out_at_about_the_same_level` test).
+/// the `noise_in_noise_out_at_about_the_same_level` test). With more bands each one is
+/// narrower and passes less, so the gain grows in step with the count.
 const MAKEUP: f32 = 12.2;
+const MAKEUP_BANDS: f32 = 16.0;
 
 /// How much quieter the bank gets per halving of Width (below 1), and louder per
 /// doubling (above 1), in dB. Measured with noise in both inputs: narrower bands pass less,
@@ -40,6 +44,8 @@ pub struct BankSettings {
     pub width: f32,
     pub attack_ms: f32,
     pub release_ms: f32,
+    /// How far the carrier's bands sit from the modulator's, in semitones.
+    pub formant_st: f32,
 }
 
 pub struct Bank {
@@ -48,11 +54,13 @@ pub struct Bank {
     carrier: [[BandPass; MAX_BANDS]; 2],
     /// Each band's followed level.
     envelopes: [f32; MAX_BANDS],
+    /// The modulator's bands, and the carrier's (the same, moved by Formant).
     coefs: [BandPassCoefs; MAX_BANDS],
+    carrier_coefs: [BandPassCoefs; MAX_BANDS],
     /// How far an envelope moves toward a louder or quieter level each sample (0..1).
     attack: f32,
     release: f32,
-    /// `MAKEUP` with the Width correction, so the level holds as Width moves.
+    /// `MAKEUP` corrected for Width and the band count, so the level holds as they move.
     makeup: f32,
     /// What the coefficients were worked out for, so they're only redone when a knob
     /// moves. `None` until the first sample.
@@ -67,6 +75,7 @@ impl Bank {
             carrier: Default::default(),
             envelopes: [0.0; MAX_BANDS],
             coefs: [BandPassCoefs::default(); MAX_BANDS],
+            carrier_coefs: [BandPassCoefs::default(); MAX_BANDS],
             attack: 1.0,
             release: 1.0,
             makeup: MAKEUP,
@@ -99,9 +108,12 @@ impl Bank {
         // The Q of a band `octaves` wide (centre over the width between its edges).
         let wide = 2f32.powf(octaves);
         let q = wide.sqrt() / (wide - 1.0);
-        for (i, coefs) in self.coefs.iter_mut().take(bands).enumerate() {
+        let shift = 2f32.powf(s.formant_st / 12.0);
+        for i in 0..bands {
             let centre = s.low_hz * step.powi(i as i32);
-            *coefs = BandPassCoefs::new(centre, q, self.sample_rate);
+            self.coefs[i] = BandPassCoefs::new(centre, q, self.sample_rate);
+            // Bands pushed past the top of the sample rate are held just below it.
+            self.carrier_coefs[i] = BandPassCoefs::new(centre * shift, q, self.sample_rate);
         }
         // One-pole followers: the fraction of the gap closed each sample, so that the
         // envelope gets about 63% of the way there in the given time.
@@ -110,7 +122,7 @@ impl Bank {
         self.release = speed(s.release_ms);
         let width_octaves = s.width.log2();
         let per_octave = if width_octaves < 0.0 { NARROWER_DB_PER_OCTAVE } else { WIDER_DB_PER_OCTAVE };
-        self.makeup = MAKEUP * 10f32.powf(-width_octaves * per_octave / 20.0);
+        self.makeup = MAKEUP * 10f32.powf(-width_octaves * per_octave / 20.0) * bands as f32 / MAKEUP_BANDS;
         self.settings = Some(BankSettings { bands, ..s });
     }
 
@@ -122,13 +134,12 @@ impl Bank {
         let bands = self.settings.map_or(0, |s| s.bands);
         let mut out = [0.0; 2];
         for b in 0..bands {
-            let coefs = self.coefs[b];
-            let level = self.modulator[b].process(modulator, coefs).abs();
+            let level = self.modulator[b].process(modulator, self.coefs[b]).abs();
             let env = &mut self.envelopes[b];
             let speed = if level > *env { self.attack } else { self.release };
             *env += (level - *env) * speed;
             for (ch, out) in out.iter_mut().enumerate() {
-                *out += self.carrier[ch][b].process(carrier[ch], coefs) * *env;
+                *out += self.carrier[ch][b].process(carrier[ch], self.carrier_coefs[b]) * *env;
             }
         }
         out.map(|o| o * self.makeup)
@@ -150,6 +161,7 @@ mod tests {
             width: 1.0,
             attack_ms: 5.0,
             release_ms: 50.0,
+            formant_st: 0.0,
         }
     }
 
@@ -204,18 +216,47 @@ mod tests {
         assert!(levels[9] < levels[5] * 0.05, "{levels:?}");
     }
 
+    /// The output's level in dB compared with the input's, with noise as both signals.
+    fn noise_level_db(s: BankSettings) -> f32 {
+        let mut m = Noise(3);
+        let mut c = Noise(4);
+        let (_, rms) = run(s, |_| m.next(), |_| c.next());
+        let input_rms = 1.0 / 3f32.sqrt();
+        20.0 * (rms / input_rms).log10()
+    }
+
     #[test]
     fn noise_in_noise_out_at_about_the_same_level() {
         // With noise as both signals, the vocoder passes the carrier's level through
-        // roughly unchanged, at every Width.
+        // roughly unchanged, at every Width, band count and Formant.
         for width in [0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.8, 4.0] {
-            let mut m = Noise(3);
-            let mut c = Noise(4);
-            let (_, rms) = run(BankSettings { width, ..settings() }, |_| m.next(), |_| c.next());
-            let input_rms = 1.0 / 3f32.sqrt();
-            let db = 20.0 * (rms / input_rms).log10();
-            println!("width {width}: {db:.1} dB");
+            let db = noise_level_db(BankSettings { width, ..settings() });
             assert!(db.abs() < 2.0, "width {width}: {db:.1} dB");
         }
+        for bands in [8, 12, 16, 24, 32] {
+            let db = noise_level_db(BankSettings { bands, ..settings() });
+            assert!(db.abs() < 2.0, "{bands} bands: {db:.1} dB");
+        }
+        // Formant gets a little more room: moving the carrier's bands down an octave
+        // halves their width in Hz, so white noise (the same energy at every Hz) loses
+        // up to 3 dB. Real carriers have more energy low down, which evens it out.
+        for formant_st in [-12.0, -5.0, 5.0, 12.0] {
+            let db = noise_level_db(BankSettings { formant_st, ..settings() });
+            assert!(db.abs() < 3.0, "formant {formant_st}: {db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn formant_moves_where_the_carrier_is_let_through() {
+        // A modulator sine lights one band. With Formant up an octave, the carrier comes
+        // through an octave higher: a carrier sine there passes, and one at the original
+        // pitch comes out far quieter (it only meets the edges of other bands).
+        let s = BankSettings { formant_st: 12.0, ..settings() };
+        let step = (s.high_hz / s.low_hz).powf(1.0 / 15.0);
+        let centre = s.low_hz * step.powi(5);
+        let sine = |hz: f32| move |i: usize| (i as f32 * hz / SR * TAU).sin();
+        let (_, shifted) = run(s, sine(centre), sine(centre * 2.0));
+        let (_, original) = run(s, sine(centre), sine(centre));
+        assert!(shifted > original * 4.0, "shifted {shifted}, original {original}");
     }
 }

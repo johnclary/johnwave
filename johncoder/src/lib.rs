@@ -7,15 +7,13 @@
 //! signals come from the DAW, one on the track's own input and one on the sidechain. The
 //! Inputs switch says which is which.
 //!
-//! The vocoding itself is in `bank.rs`. For now it always runs 16 bands.
+//! The vocoding itself is in `bank.rs`.
 
 use nice_plug::prelude::*;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 mod bank;
-/// How many bands the bank runs, until there's a Bands control.
-const BANDS: usize = 16;
 use bank::{Bank, BankSettings};
 use shared::fade::SwitchFade;
 
@@ -27,6 +25,46 @@ pub struct Johncoder {
     main_is_carrier: SwitchFade,
     /// The vocoder. Rebuilt in `activate()` for the host's sample rate.
     bank: Bank,
+    /// How many bands the bank is running. Lags the Bands control while `duck` fades
+    /// the vocoder out to change it.
+    bands: usize,
+    /// The vocoded sound's level while changing the band count: it fades out, the bank
+    /// starts fresh with the new count, and it fades back in. Every band's centre moves
+    /// when the count does, so cutting straight over would click.
+    duck: SwitchFade,
+}
+
+/// How many bands the vocoder splits the sound into. Fewer sounds more robotic and
+/// vintage; more makes the words clearer.
+#[derive(Enum, PartialEq, Clone, Copy, Debug)]
+pub enum Bands {
+    #[id = "8"]
+    #[name = "8"]
+    B8,
+    #[id = "12"]
+    #[name = "12"]
+    B12,
+    #[id = "16"]
+    #[name = "16"]
+    B16,
+    #[id = "24"]
+    #[name = "24"]
+    B24,
+    #[id = "32"]
+    #[name = "32"]
+    B32,
+}
+
+impl Bands {
+    pub fn count(self) -> usize {
+        match self {
+            Bands::B8 => 8,
+            Bands::B12 => 12,
+            Bands::B16 => 16,
+            Bands::B24 => 24,
+            Bands::B32 => 32,
+        }
+    }
 }
 
 /// Which input is the carrier. The other one is the modulator.
@@ -49,6 +87,8 @@ pub struct JohncoderParams {
     /// Which input is the carrier and which the modulator.
     #[id = "inputs"]
     pub inputs: EnumParam<Inputs>,
+    #[id = "bands"]
+    pub bands: EnumParam<Bands>,
     /// The lowest band's centre, in Hz.
     #[id = "low"]
     pub low: FloatParam,
@@ -65,6 +105,10 @@ pub struct JohncoderParams {
     /// How fast a band closes when the modulator gets quieter in it, in ms.
     #[id = "release"]
     pub release: FloatParam,
+    /// Moves the carrier's bands up or down against the modulator's, in semitones: up
+    /// makes the voice smaller, down makes it bigger. The notes stay the same.
+    #[id = "formant"]
+    pub formant: FloatParam,
     /// How much of the vocoded sound you hear: 0% is only the dry carrier, 100% only the
     /// vocoder.
     #[id = "mix"]
@@ -81,6 +125,8 @@ impl Default for Johncoder {
             sample_rate: DEFAULT_SAMPLE_RATE,
             main_is_carrier: SwitchFade::default(),
             bank: Bank::new(DEFAULT_SAMPLE_RATE),
+            bands: Bands::B16.count(),
+            duck: SwitchFade::default(),
         }
     }
 }
@@ -89,6 +135,7 @@ impl Default for JohncoderParams {
     fn default() -> Self {
         Self {
             inputs: EnumParam::new("Inputs", Inputs::MainCarrier),
+            bands: EnumParam::new("Bands", Bands::B16),
             low: hz_param("Low", 100.0, 40.0, 1_000.0),
             high: hz_param("High", 8_000.0, 2_000.0, 16_000.0),
             // Skewed so 100% is at the knob's centre.
@@ -103,6 +150,10 @@ impl Default for JohncoderParams {
             .with_string_to_value(formatters::s2v_f32_percentage()),
             attack: ms_param("Attack", 5.0, 0.5, 200.0),
             release: ms_param("Release", 60.0, 5.0, 2_000.0),
+            formant: FloatParam::new("Formant", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 })
+                .with_smoother(SmoothingStyle::Linear(50.0))
+                .with_unit(" st")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
             mix: FloatParam::new("Mix", 1.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -189,6 +240,8 @@ impl Plugin for Johncoder {
         self.main_is_carrier
             .reset(self.params.inputs.value() == Inputs::MainCarrier);
         self.bank.reset();
+        self.bands = self.params.bands.value().count();
+        self.duck.reset(true);
     }
 
     fn process(
@@ -200,6 +253,7 @@ impl Plugin for Johncoder {
         let p = &self.params;
         self.main_is_carrier
             .update(p.inputs.value() == Inputs::MainCarrier, self.sample_rate);
+        let wanted_bands = p.bands.value().count();
 
         // The sidechain, if the host gave us one. `first()` gives `None` for an empty
         // list, and a missing sidechain (or a missing channel in it) reads as silence.
@@ -209,13 +263,24 @@ impl Plugin for Johncoder {
             let fade = self.main_is_carrier.next();
             let mix = p.mix.smoothed.next();
             let output = p.output.smoothed.next();
+
+            // Bands changed: fade the vocoder out, and once it's silent, switch to the
+            // new count with empty filters and fade back in.
+            self.duck.update(wanted_bands == self.bands, self.sample_rate);
+            let duck = self.duck.next();
+            if wanted_bands != self.bands && duck <= 0.0 {
+                self.bands = wanted_bands;
+                self.bank.reset();
+            }
+
             let settings = BankSettings {
-                bands: BANDS,
+                bands: self.bands,
                 low_hz: p.low.smoothed.next(),
                 high_hz: p.high.smoothed.next(),
                 width: p.width.smoothed.next(),
                 attack_ms: p.attack.smoothed.next(),
                 release_ms: p.release.smoothed.next(),
+                formant_st: p.formant.smoothed.next(),
             };
 
             // Both inputs, left and right. A missing channel reads as silence.
@@ -236,7 +301,7 @@ impl Plugin for Johncoder {
             let carrier = [pick(main[0], sidechain[0]), pick(main[1], sidechain[1])];
             let modulator = pick(sidechain[0] + sidechain[1], main[0] + main[1]) * 0.5;
 
-            let wet = self.bank.process(modulator, carrier, settings);
+            let wet = self.bank.process(modulator, carrier, settings).map(|w| w * duck);
             for ch in 0..2 {
                 if let Some(s) = frame.get_mut(ch) {
                     *s = (carrier[ch] * (1.0 - mix) + wet[ch] * mix) * output;
