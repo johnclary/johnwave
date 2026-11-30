@@ -5,7 +5,7 @@ other synths do.
 
 ## The code
 
-It all happens in `shape()` in `src/osc.rs`:
+It all happens in `shape()` in `johnwave/src/osc.rs`:
 
 ```rust
 pub fn shape(p: f32, dt: f32, morph: f32) -> f32 {

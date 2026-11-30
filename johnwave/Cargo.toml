@@ -1,0 +1,23 @@
+[package]
+name = "johnwave"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+# Standalone dev app: opens the editor in its own window, no DAW needed.
+# Only built with `--features standalone` (see the `dev` alias in .cargo/config.toml).
+name = "johnwave-standalone"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+standalone = ["nice-plug/standalone"]
+
+[dependencies]
+shared.workspace = true
+nice-plug.workspace = true
+nice-plug-egui.workspace = true
+egui.workspace = true

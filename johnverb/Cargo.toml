@@ -7,8 +7,7 @@ edition = "2021"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-shared = { path = "../shared" }
-nice-plug = "0.4.2"
-nice-plug-egui = "0.6.0"
-# Must match the egui version nice-plug-egui is built on.
-egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }
+shared.workspace = true
+nice-plug.workspace = true
+nice-plug-egui.workspace = true
+egui.workspace = true

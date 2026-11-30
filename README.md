@@ -2,11 +2,21 @@
 
 A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https://crates.io/crates/nice-plug) and an egui UI.
 
-![synth-image](/docs/images/johnwave_1.jpg)
+![synth-image](/johnwave/docs/images/johnwave_1.jpg)
 
 ## Getting started
 
-* Check out the [user manual](/docs/user_manual.md)
+* Check out the [user manual](/johnwave/docs/user_manual.md)
+
+## What's in this repo
+
+| Folder | What it is |
+| --- | --- |
+| `johnwave/` | The synth |
+| `johnverb/` | A companion reverb effect built from the same parts ([README](/johnverb/README.md)) |
+| `shared/` | The UI kit and DSP both plugins use |
+| `xtask/` | The `cargo xtask bundle` build command |
+| `tools/` | Dev helpers, like `chord.py` |
 
 ## Requirements
 
@@ -18,7 +28,8 @@ A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https
 cargo test
 ```
 
-Unit tests live alongside the code in `src/*.rs`.
+This runs every crate's tests. Unit tests live alongside the code in each crate's
+`src/`. `cargo test -p johnwave` runs just the synth's.
 
 ## Build
 
@@ -103,7 +114,6 @@ folder at `target/bundled` and just rebuild + rescan.
 
 ## Todo
 
-- filter 2 and scope changes don't repaint until mousemove
 - missing readouts for some toggles. PAR/SER filter processing, LFO sync... 
 - show mod adjustments in readout
 - ability to type in param values (with right click?)
