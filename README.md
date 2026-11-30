@@ -14,7 +14,8 @@ A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https
 | --- | --- |
 | `johnwave/` | The synth |
 | `johnverb/` | A companion reverb effect built from the same parts ([README](/johnverb/README.md)) |
-| `shared/` | The UI kit and DSP both plugins use |
+| `johncoder/` | A filter-bank vocoder, also built from the same parts ([README](/johncoder/README.md)) |
+| `shared/` | The UI kit and DSP the plugins share |
 | `xtask/` | The `cargo xtask bundle` build command |
 | `tools/` | Dev helpers, like `chord.py` |
 
