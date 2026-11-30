@@ -34,7 +34,7 @@ const NARROWER_DB_PER_OCTAVE: f32 = 4.1;
 const WIDER_DB_PER_OCTAVE: f32 = 9.2;
 
 /// Band `i`'s centre, of `bands` spread evenly in pitch from `low_hz` to `high_hz`: each
-/// is the same step up from the one below. The window uses this too, to place the meters.
+/// is the same step up from the one below.
 pub fn band_centre(low_hz: f32, high_hz: f32, bands: usize, i: usize) -> f32 {
     low_hz * step(low_hz, high_hz, bands).powi(i as i32)
 }

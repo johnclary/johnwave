@@ -4,13 +4,11 @@
 //! like the synth and johnverb. Like theirs, it only reads and sets parameters, apart
 //! from the meters, which it reads from `Meters`.
 
-use crate::bank::band_centre;
 use crate::{Bands, Inputs, JohncoderParams, Meters};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::prelude::ParamSetter;
 use nice_plug_egui::{EguiEditorState, Frame, NiceEguiApp, RepaintNotifier};
-use shared::freq_view::{across, freq_lines};
 use shared::knob::Knob;
 use shared::theme;
 use shared::widgets::{glow_title, knob_row, panel, switch, KNOB_GAP, KNOB_SIZE, PANEL_PADDING_X};
@@ -35,11 +33,13 @@ const METERS_PADDING: f32 = 4.0;
 /// `METERS_BOTTOM_DB` or below shows nothing.
 const METERS_TOP_DB: f32 = -6.0;
 const METERS_BOTTOM_DB: f32 = -60.0;
-/// How much of the gap between two bands each bar fills.
+/// How much of its slot each bar fills at Width 100% (the rest is the gap to the next
+/// one), and how much more or less per doubling or halving of Width. So 25% gives thin
+/// bars (0.2), and 400% bars that touch (1.0), the way the bands themselves meet or not.
 const BAR_FILL: f32 = 0.6;
-/// The bars' brightness: their body, and the brighter cap along their top.
-const BAR_BODY: f32 = 0.45;
-const BAR_CAP: f32 = 1.0;
+const BAR_FILL_PER_OCTAVE: f32 = 0.2;
+/// The bars' brightness: dim when quiet, full when they reach the top.
+const BAR_DIMMEST: f32 = 0.35;
 
 /// Window size in points: wide enough for the panels, tall enough for the header, both
 /// panels and the meters (checked in Ableton).
@@ -117,29 +117,24 @@ impl JohncoderEditor {
         shared::readout::draw(ui, readout_rect);
     }
 
-    /// One bar per band, each at its band's place on the same 20 Hz – 20 kHz scale as
-    /// the FREQ views, showing how loud the modulator is there right now. Moving Low and
-    /// High moves the bars, so it also shows where the bands sit.
+    /// One bar per band, lowest on the left, showing how loud the modulator is in each
+    /// band right now. The bars share the box evenly, whatever Low and High are, so they
+    /// only move around when the band count changes. They're as wide as Width makes the
+    /// bands, and the louder a band, the brighter its bar.
     fn meters(&self, ui: &mut egui::Ui) {
-        let p = &self.params;
         let size = egui::vec2(ui.available_width(), METERS_HEIGHT);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter_at(rect);
         theme::screen_frame(&painter, rect, theme::FAINT);
         let view = rect.shrink(METERS_PADDING);
-        freq_lines(&painter, view);
 
         let levels = self.meters.levels();
-        let bands = levels.len();
-        if bands < 2 {
+        if levels.is_empty() {
             return;
         }
-        let (low, high) = (p.low.value(), p.high.value());
-        let x_of = |hz: f32| view.left() + across(hz) * view.width();
-        // Neighbouring bands' gap on screen: the same for every band, since they're evenly
-        // spaced in pitch and the view is too.
-        let gap = x_of(band_centre(low, high, bands, 1)) - x_of(band_centre(low, high, bands, 0));
-        let half_bar = (gap * BAR_FILL / 2.0).max(1.0);
+        let slot = view.width() / levels.len() as f32;
+        let fill = (BAR_FILL + BAR_FILL_PER_OCTAVE * self.params.width.value().log2()).clamp(0.05, 1.0);
+        let half_bar = slot * fill / 2.0;
         let accent = theme::accent();
         for (i, &level) in levels.iter().enumerate() {
             let db = 20.0 * level.max(1e-6).log10();
@@ -147,12 +142,11 @@ impl JohncoderEditor {
             if height <= 0.0 {
                 continue;
             }
-            let x = x_of(band_centre(low, high, bands, i));
+            let x = view.left() + (i as f32 + 0.5) * slot;
             let top = view.bottom() - height * view.height();
             let bar = egui::Rect::from_min_max(egui::pos2(x - half_bar, top), egui::pos2(x + half_bar, view.bottom()));
-            painter.rect_filled(bar, 1.0, accent.gamma_multiply(BAR_BODY));
-            let cap = egui::Rect::from_min_max(bar.min, egui::pos2(bar.max.x, (top + 2.0).min(view.bottom())));
-            painter.rect_filled(cap, 0.0, accent.gamma_multiply(BAR_CAP));
+            let brightness = BAR_DIMMEST + (1.0 - BAR_DIMMEST) * height;
+            painter.rect_filled(bar, 0.0, accent.gamma_multiply(brightness));
         }
     }
 }

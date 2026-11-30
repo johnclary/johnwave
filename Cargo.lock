@@ -1289,7 +1289,9 @@ dependencies = [
 name = "johncoder"
 version = "0.1.0"
 dependencies = [
+ "egui",
  "nice-plug",
+ "nice-plug-egui",
  "shared",
 ]
 
