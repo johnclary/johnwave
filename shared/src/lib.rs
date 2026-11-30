@@ -10,5 +10,6 @@ pub mod knob;
 pub mod lfo;
 pub mod neon;
 pub mod readout;
+pub mod repaint;
 pub mod theme;
 pub mod widgets;

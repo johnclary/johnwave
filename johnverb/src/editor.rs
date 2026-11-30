@@ -8,7 +8,7 @@ use crate::{FilterParams, JohnverbParams};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::prelude::{AtomicF32, ParamSetter};
-use nice_plug_egui::{EguiEditorState, Frame, NiceEguiApp};
+use nice_plug_egui::{EguiEditorState, Frame, NiceEguiApp, RepaintNotifier};
 use shared::filter::{combined_response, CurveSettings, FilterSlope, FilterType};
 use shared::knob::Knob;
 use shared::theme;
@@ -54,11 +54,13 @@ pub struct JohnverbEditor {
     sample_rate: Arc<AtomicF32>,
     /// How the window talks to the host. Only there while the window is open.
     gui_context: Option<GuiContext>,
+    /// Asks the window for another frame. egui's own requests go through it too.
+    repaint: RepaintNotifier,
 }
 
 impl JohnverbEditor {
-    pub fn new(params: Arc<JohnverbParams>, sample_rate: Arc<AtomicF32>) -> Self {
-        Self { params, sample_rate, gui_context: None }
+    pub fn new(params: Arc<JohnverbParams>, sample_rate: Arc<AtomicF32>, repaint: RepaintNotifier) -> Self {
+        Self { params, sample_rate, gui_context: None, repaint }
     }
 
     fn contents(&self, ui: &mut egui::Ui, setter: &ParamSetter) {
@@ -202,6 +204,9 @@ impl NiceEguiApp for JohnverbEditor {
         frame: &mut Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         theme::apply_palette(&egui_ctx, frame);
+        // Without this, egui's requests for another frame get lost and parts of the
+        // window wait for the mouse to move before they update.
+        shared::repaint::route_repaints(&egui_ctx, frame, self.repaint.clone());
         self.gui_context = Some(nice_gui_ctx);
         Ok(())
     }

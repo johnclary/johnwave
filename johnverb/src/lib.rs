@@ -38,8 +38,8 @@ pub struct Johnverb {
     place: FilterPlace,
     /// The window's size, and whether it's open. Shared with nice-plug-egui.
     editor_state: Arc<EguiEditorState>,
-    /// Lets the audio side ask the window to redraw. Unused so far, but `create_egui_editor`
-    /// wants one.
+    /// Asks the window for another frame. The window also routes egui's own repaint
+    /// requests through it (see `shared::repaint`).
     repaint: RepaintNotifier,
 }
 
@@ -249,7 +249,11 @@ impl Plugin for Johnverb {
             self.editor_state.clone(),
             self.repaint.clone(),
             EguiNiceSettings::new().with_tile("johnverb"),
-            JohnverbEditor::new(self.params.clone(), self.shared_sample_rate.clone()),
+            JohnverbEditor::new(
+                self.params.clone(),
+                self.shared_sample_rate.clone(),
+                self.repaint.clone(),
+            ),
         )
     }
 

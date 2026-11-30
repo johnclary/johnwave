@@ -54,9 +54,9 @@ pub struct JohnwaveEditor {
     capture: Arc<OutputCapture>,
     /// The newest voice's mod source values, set by the audio thread, for the live tick.
     live_sources: Arc<LiveSources>,
-    /// Asks the host for another frame. `ctx.request_repaint()` doesn't get through in
-    /// the plugin window (frames only came while the mouse moved), but this flag does: the
-    /// window checks it 64 times a second.
+    /// Asks the host for another frame: the window checks it 64 times a second. egui's
+    /// own `ctx.request_repaint()` calls are routed through it too (see `shared::repaint`),
+    /// since on their own they got lost in the plugin window.
     repaint: RepaintNotifier,
     /// The faint copies of recent shapes drawn behind the screen's wave.
     trail: Trail,
@@ -100,6 +100,9 @@ impl NiceEguiApp for JohnwaveEditor {
         frame: &mut Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         crate::theme::apply_palette(&egui_ctx, frame);
+        // Without this, egui's requests for another frame get lost and parts of the
+        // window wait for the mouse to move before they update.
+        shared::repaint::route_repaints(&egui_ctx, frame, self.repaint.clone());
         self.gui_context = Some(nice_gui_ctx);
         Ok(())
     }
