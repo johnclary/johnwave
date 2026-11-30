@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["johnwave", "johnverb", "shared", "xtask"]
+members = ["johnwave", "johnverb", "johncoder", "shared", "xtask"]
 
 # Versions every crate uses, kept in one place. Each crate says `.workspace = true`.
 [workspace.dependencies]

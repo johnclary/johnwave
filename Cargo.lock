@@ -1286,6 +1286,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "johncoder"
+version = "0.1.0"
+dependencies = [
+ "nice-plug",
+ "shared",
+]
+
+[[package]]
 name = "johnverb"
 version = "0.1.0"
 dependencies = [
