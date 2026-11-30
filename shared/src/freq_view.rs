@@ -44,6 +44,13 @@ pub fn grid(painter: &egui::Painter, rect: egui::Rect) {
     let grid = egui::Stroke::new(1.0, GRID);
     let zero_y = line_y(rect, v_of_db(0.0));
     painter.line_segment([egui::pos2(rect.left(), zero_y), egui::pos2(rect.right(), zero_y)], grid);
+    freq_lines(painter, rect);
+}
+
+/// Just the frequency gridlines (100 Hz, 1 kHz, 10 kHz) and their labels, for views
+/// whose up-and-down isn't a filter's gain.
+pub fn freq_lines(painter: &egui::Painter, rect: egui::Rect) {
+    let grid = egui::Stroke::new(1.0, GRID);
     let label_font = egui::FontId::proportional(FREQ_LABEL_SIZE);
     for (hz, label) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
         let x = rect.left() + across(hz) * rect.width();

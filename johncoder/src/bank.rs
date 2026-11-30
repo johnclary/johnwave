@@ -33,6 +33,17 @@ const MAKEUP_BANDS: f32 = 16.0;
 const NARROWER_DB_PER_OCTAVE: f32 = 4.1;
 const WIDER_DB_PER_OCTAVE: f32 = 9.2;
 
+/// Band `i`'s centre, of `bands` spread evenly in pitch from `low_hz` to `high_hz`: each
+/// is the same step up from the one below. The window uses this too, to place the meters.
+pub fn band_centre(low_hz: f32, high_hz: f32, bands: usize, i: usize) -> f32 {
+    low_hz * step(low_hz, high_hz, bands).powi(i as i32)
+}
+
+/// How many times higher each band's centre is than the one below.
+fn step(low_hz: f32, high_hz: f32, bands: usize) -> f32 {
+    (high_hz / low_hz).powf(1.0 / (bands.max(2) - 1) as f32)
+}
+
 /// The bank's settings, read from the knobs each sample.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BankSettings {
@@ -92,7 +103,6 @@ impl Bank {
     }
 
     /// Each band's followed level, for the meters.
-    #[allow(dead_code)] // Used by the window, which comes later.
     pub fn levels(&self) -> &[f32] {
         let bands = self.settings.map_or(0, |s| s.bands);
         &self.envelopes[..bands]
@@ -101,16 +111,14 @@ impl Bank {
     /// Redo the band centres and widths, and the envelope speeds, for new settings.
     fn configure(&mut self, s: BankSettings) {
         let bands = s.bands.clamp(2, MAX_BANDS);
-        // Each band's centre is `step` times the one below: an even split of the range in
-        // pitch. Widths are in octaves, so the step's size in octaves sets the band width.
-        let step = (s.high_hz / s.low_hz).powf(1.0 / (bands - 1) as f32);
-        let octaves = step.log2() * s.width;
+        // Widths are in octaves, so the step between centres, in octaves, sets the width.
+        let octaves = step(s.low_hz, s.high_hz, bands).log2() * s.width;
         // The Q of a band `octaves` wide (centre over the width between its edges).
         let wide = 2f32.powf(octaves);
         let q = wide.sqrt() / (wide - 1.0);
         let shift = 2f32.powf(s.formant_st / 12.0);
         for i in 0..bands {
-            let centre = s.low_hz * step.powi(i as i32);
+            let centre = band_centre(s.low_hz, s.high_hz, bands, i);
             self.coefs[i] = BandPassCoefs::new(centre, q, self.sample_rate);
             // Bands pushed past the top of the sample rate are held just below it.
             self.carrier_coefs[i] = BandPassCoefs::new(centre * shift, q, self.sample_rate);
@@ -202,8 +210,7 @@ mod tests {
     fn a_sine_lights_up_its_own_band_most() {
         let s = settings();
         // The 6th band's centre.
-        let step = (s.high_hz / s.low_hz).powf(1.0 / 15.0);
-        let centre = s.low_hz * step.powi(5);
+        let centre = band_centre(s.low_hz, s.high_hz, s.bands, 5);
         let mut noise = Noise(2);
         let (bank, _) = run(s, |i| (i as f32 * centre / SR * TAU).sin(), |_| noise.next());
         let levels = bank.levels();
@@ -252,8 +259,7 @@ mod tests {
         // through an octave higher: a carrier sine there passes, and one at the original
         // pitch comes out far quieter (it only meets the edges of other bands).
         let s = BankSettings { formant_st: 12.0, ..settings() };
-        let step = (s.high_hz / s.low_hz).powf(1.0 / 15.0);
-        let centre = s.low_hz * step.powi(5);
+        let centre = band_centre(s.low_hz, s.high_hz, s.bands, 5);
         let sine = |hz: f32| move |i: usize| (i as f32 * hz / SR * TAU).sin();
         let (_, shifted) = run(s, sine(centre), sine(centre * 2.0));
         let (_, original) = run(s, sine(centre), sine(centre));

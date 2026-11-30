@@ -12,11 +12,15 @@
 //! carrier usually has too little of, so without it words can turn mushy.
 
 use nice_plug::prelude::*;
+use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 mod bank;
-use bank::{Bank, BankSettings};
+mod editor;
+use bank::{Bank, BankSettings, MAX_BANDS};
+use editor::JohncoderEditor;
 use shared::fade::SwitchFade;
 use shared::filter::{Filter, FilterSlope, FilterType};
 
@@ -40,6 +44,46 @@ pub struct Johncoder {
     duck: SwitchFade,
     /// Keeps only the modulator's top end, for Sibilance.
     sibilance_filter: Filter,
+    /// Each band's level, for the window's meters.
+    meters: Arc<Meters>,
+    /// The window's size, and whether it's open. Shared with nice-plug-egui.
+    editor_state: Arc<EguiEditorState>,
+    /// Asks the window for another frame. The window also routes egui's own repaint
+    /// requests through it (see `shared::repaint`).
+    repaint: RepaintNotifier,
+}
+
+/// The bands' levels, passed from the audio side to the window. Atomics, so one side can
+/// write while the other reads without either waiting.
+pub struct Meters {
+    levels: [AtomicF32; MAX_BANDS],
+    /// How many of `levels` are in use.
+    bands: AtomicUsize,
+}
+
+impl Default for Meters {
+    fn default() -> Self {
+        Self {
+            // `from_fn` builds the array one element at a time, from the index.
+            levels: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            bands: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Meters {
+    fn store(&self, levels: &[f32]) {
+        for (meter, &level) in self.levels.iter().zip(levels) {
+            meter.store(level, Ordering::Relaxed);
+        }
+        self.bands.store(levels.len(), Ordering::Relaxed);
+    }
+
+    /// The bands' latest levels. Allocates, so only for the window.
+    pub fn levels(&self) -> Vec<f32> {
+        let bands = self.bands.load(Ordering::Relaxed).min(MAX_BANDS);
+        self.levels[..bands].iter().map(|l| l.load(Ordering::Relaxed)).collect()
+    }
 }
 
 /// How many bands the vocoder splits the sound into. Fewer sounds more robotic and
@@ -140,6 +184,9 @@ impl Default for Johncoder {
             bands: Bands::B16.count(),
             duck: SwitchFade::default(),
             sibilance_filter: Filter::default(),
+            meters: Arc::new(Meters::default()),
+            editor_state: editor::default_state(),
+            repaint: RepaintNotifier::new(),
         }
     }
 }
@@ -234,13 +281,21 @@ impl Plugin for Johncoder {
     const MIDI_INPUT: MidiConfig = MidiConfig::None;
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
-    // No window yet: the DAW shows its own plain controls for the parameters.
-    type Editor = ();
+    type Editor = EguiEditor<JohncoderEditor>;
     type SysExMessage = ();
     type BackgroundTask = ();
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        nice_plug_egui::create_egui_editor(
+            self.editor_state.clone(),
+            self.repaint.clone(),
+            EguiNiceSettings::new().with_tile("johncoder"),
+            JohncoderEditor::new(self.params.clone(), self.meters.clone(), self.repaint.clone()),
+        )
     }
 
     fn activate(
@@ -338,6 +393,12 @@ impl Plugin for Johncoder {
                     *s = (carrier[ch] * (1.0 - mix) + wet[ch] * mix) * output;
                 }
             }
+        }
+        // The meters move all the time, so while the window is open, hand it the latest
+        // levels and ask for a redraw every block.
+        if self.editor_state.is_open() {
+            self.meters.store(self.bank.levels());
+            self.repaint.request_repaint();
         }
         // Once the inputs go quiet, the bands keep closing for about the release time.
         // Five times it is where they're practically silent.
