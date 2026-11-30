@@ -7,7 +7,9 @@
 //! signals come from the DAW, one on the track's own input and one on the sidechain. The
 //! Inputs switch says which is which.
 //!
-//! The vocoding itself is in `bank.rs`.
+//! The vocoding itself is in `bank.rs`. Sibilance adds the modulator's own top end
+//! (its "s", "t" and "f" sounds) straight to the output: those are noise, which a synth
+//! carrier usually has too little of, so without it words can turn mushy.
 
 use nice_plug::prelude::*;
 use std::num::NonZeroU32;
@@ -16,6 +18,10 @@ use std::sync::Arc;
 mod bank;
 use bank::{Bank, BankSettings};
 use shared::fade::SwitchFade;
+use shared::filter::{Filter, FilterSlope, FilterType};
+
+/// Where Sibilance's high-pass cuts: below this is vowels, above it the hiss of consonants.
+const SIBILANCE_HZ: f32 = 5_000.0;
 
 pub struct Johncoder {
     params: Arc<JohncoderParams>,
@@ -32,6 +38,8 @@ pub struct Johncoder {
     /// starts fresh with the new count, and it fades back in. Every band's centre moves
     /// when the count does, so cutting straight over would click.
     duck: SwitchFade,
+    /// Keeps only the modulator's top end, for Sibilance.
+    sibilance_filter: Filter,
 }
 
 /// How many bands the vocoder splits the sound into. Fewer sounds more robotic and
@@ -109,6 +117,10 @@ pub struct JohncoderParams {
     /// makes the voice smaller, down makes it bigger. The notes stay the same.
     #[id = "formant"]
     pub formant: FloatParam,
+    /// How much of the modulator's top end (above 5 kHz) is added straight to the
+    /// output, to keep consonants crisp.
+    #[id = "sibilance"]
+    pub sibilance: FloatParam,
     /// How much of the vocoded sound you hear: 0% is only the dry carrier, 100% only the
     /// vocoder.
     #[id = "mix"]
@@ -127,6 +139,7 @@ impl Default for Johncoder {
             bank: Bank::new(DEFAULT_SAMPLE_RATE),
             bands: Bands::B16.count(),
             duck: SwitchFade::default(),
+            sibilance_filter: Filter::default(),
         }
     }
 }
@@ -154,6 +167,11 @@ impl Default for JohncoderParams {
                 .with_smoother(SmoothingStyle::Linear(50.0))
                 .with_unit(" st")
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            sibilance: FloatParam::new("Sibilance", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
             mix: FloatParam::new("Mix", 1.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -242,6 +260,7 @@ impl Plugin for Johncoder {
         self.bank.reset();
         self.bands = self.params.bands.value().count();
         self.duck.reset(true);
+        self.sibilance_filter.reset();
     }
 
     fn process(
@@ -301,7 +320,19 @@ impl Plugin for Johncoder {
             let carrier = [pick(main[0], sidechain[0]), pick(main[1], sidechain[1])];
             let modulator = pick(sidechain[0] + sidechain[1], main[0] + main[1]) * 0.5;
 
-            let wet = self.bank.process(modulator, carrier, settings).map(|w| w * duck);
+            let vocoded = self.bank.process(modulator, carrier, settings);
+            // Sibilance doesn't depend on the bands, so it isn't ducked with them. Run
+            // the filter even at 0% so it's already settled when the knob comes up.
+            let hiss = self.sibilance_filter.process(
+                modulator,
+                FilterType::HighPass,
+                FilterSlope::Db24,
+                SIBILANCE_HZ,
+                0.0,
+                0.0,
+                self.sample_rate,
+            ) * p.sibilance.smoothed.next();
+            let wet = vocoded.map(|v| v * duck + hiss);
             for ch in 0..2 {
                 if let Some(s) = frame.get_mut(ch) {
                     *s = (carrier[ch] * (1.0 - mix) + wet[ch] * mix) * output;
