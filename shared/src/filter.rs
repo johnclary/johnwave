@@ -167,6 +167,60 @@ impl Filter {
     }
 }
 
+/// How much narrower two identical band-pass stages in a row are than one: √(√2 − 1).
+/// Each stage passes −1.5 dB where the pair passes −3 dB, which happens closer to the
+/// centre. `BandPass` widens each stage by this much, so the pair has the asked-for Q.
+const PAIR_NARROWING: f32 = 0.643_594;
+
+/// A band-pass's settings, worked out once from the centre and Q and then reused every
+/// sample (a filter bank runs dozens of these, so redoing the `tan()` each time adds up).
+#[derive(Clone, Copy, Debug)]
+pub struct BandPassCoefs {
+    g: f32,
+    k: f32,
+}
+
+impl BandPassCoefs {
+    /// A band around `centre_hz`, `q` wide: the centre divided by the width between the
+    /// −3 dB points. Higher is narrower.
+    pub fn new(centre_hz: f32, q: f32, sample_rate: f32) -> Self {
+        let centre = centre_hz.clamp(10.0, 0.45 * sample_rate);
+        Self {
+            g: (PI * centre / sample_rate).tan(),
+            // Each stage is set `PAIR_NARROWING` times as narrow as asked (a lower Q), so
+            // the pair together comes out at `q`.
+            k: 1.0 / (q.max(0.1) * PAIR_NARROWING),
+        }
+    }
+}
+
+impl Default for BandPassCoefs {
+    fn default() -> Self {
+        Self::new(1_000.0, 1.0, 48_000.0)
+    }
+}
+
+/// A clean 24 dB band-pass set by a Q instead of a resonance: two SVF stages in a row,
+/// passing the centre at full level. For filter banks, where each band's width has to
+/// match the spacing between bands.
+#[derive(Default)]
+pub struct BandPass {
+    stages: [Stage; 2],
+}
+
+impl BandPass {
+    pub fn reset(&mut self) {
+        self.stages = Default::default();
+    }
+
+    /// Filter one sample.
+    pub fn process(&mut self, input: f32, coefs: BandPassCoefs) -> f32 {
+        let BandPassCoefs { g, k } = coefs;
+        let first = self.stages[0].process(input, FilterType::BandPass, g, k, 0.0);
+        self.stages[1].process(first, FilterType::BandPass, g, k, 0.0)
+    }
+}
+
 /// One filter's settings, for drawing its curve.
 #[derive(Clone, Copy, Debug)]
 pub struct CurveSettings {
@@ -482,5 +536,42 @@ mod tests {
         let driven = peak(1.0);
         assert!(clean > 8.0, "clean {clean}");
         assert!(driven < clean / 2.0, "driven {driven}");
+    }
+
+    /// Gain of a `BandPass` for a sine at `freq`, measured after it has settled.
+    fn band_pass_gain(freq: f32, centre: f32, q: f32) -> f32 {
+        let mut f = BandPass::default();
+        let coefs = BandPassCoefs::new(centre, q, SR);
+        let n = SR as usize;
+        let mut peak: f32 = 0.0;
+        for i in 0..n {
+            let y = f.process((i as f32 * freq / SR * TAU).sin(), coefs);
+            if i > n / 2 {
+                peak = peak.max(y.abs());
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn band_pass_by_q_passes_its_centre_at_full_level() {
+        for q in [0.5, 2.0, 8.0] {
+            let g = band_pass_gain(1_000.0, 1_000.0, q);
+            assert!((g - 1.0).abs() < 0.02, "Q {q}: {g}");
+        }
+    }
+
+    #[test]
+    fn band_pass_by_q_is_3_db_down_at_its_edges() {
+        // Q 4 at 1 kHz is 250 Hz wide, so its -3 dB points sit about 125 Hz either side
+        // (geometrically: the two edges multiply to the centre squared).
+        let q = 4.0;
+        let half = 1_000.0 / (2.0 * q);
+        let lower = -half + (half * half + 1_000.0f32 * 1_000.0).sqrt();
+        let upper = lower + 2.0 * half;
+        for edge in [lower, upper] {
+            let g = band_pass_gain(edge, 1_000.0, q);
+            assert!((g - 0.707).abs() < 0.04, "at {edge} Hz: {g}");
+        }
     }
 }

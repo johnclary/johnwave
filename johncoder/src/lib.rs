@@ -7,13 +7,16 @@
 //! signals come from the DAW, one on the track's own input and one on the sidechain. The
 //! Inputs switch says which is which.
 //!
-//! Step 1 (this version): the plumbing only. The carrier passes straight through, so you
-//! can check the sidechain routing in the DAW before any vocoding happens.
+//! The vocoding itself is in `bank.rs`. For now it always runs 16 bands.
 
 use nice_plug::prelude::*;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+mod bank;
+/// How many bands the bank runs, until there's a Bands control.
+const BANDS: usize = 16;
+use bank::{Bank, BankSettings};
 use shared::fade::SwitchFade;
 
 pub struct Johncoder {
@@ -22,6 +25,8 @@ pub struct Johncoder {
     /// The Inputs switch as a crossfade: 1 = the main input is the carrier, 0 = the
     /// sidechain is. Flipping it crossfades the two signals instead of clicking.
     main_is_carrier: SwitchFade,
+    /// The vocoder. Rebuilt in `activate()` for the host's sample rate.
+    bank: Bank,
 }
 
 /// Which input is the carrier. The other one is the modulator.
@@ -44,6 +49,22 @@ pub struct JohncoderParams {
     /// Which input is the carrier and which the modulator.
     #[id = "inputs"]
     pub inputs: EnumParam<Inputs>,
+    /// The lowest band's centre, in Hz.
+    #[id = "low"]
+    pub low: FloatParam,
+    /// The highest band's centre, in Hz.
+    #[id = "high"]
+    pub high: FloatParam,
+    /// How wide the bands are compared with the gaps between them: 100% and they just
+    /// meet, less is thinner and more resonant, more is smoother and blurrier.
+    #[id = "width"]
+    pub width: FloatParam,
+    /// How fast a band opens when the modulator gets louder in it, in ms.
+    #[id = "attack"]
+    pub attack: FloatParam,
+    /// How fast a band closes when the modulator gets quieter in it, in ms.
+    #[id = "release"]
+    pub release: FloatParam,
     /// How much of the vocoded sound you hear: 0% is only the dry carrier, 100% only the
     /// vocoder.
     #[id = "mix"]
@@ -59,6 +80,7 @@ impl Default for Johncoder {
             params: Arc::new(JohncoderParams::default()),
             sample_rate: DEFAULT_SAMPLE_RATE,
             main_is_carrier: SwitchFade::default(),
+            bank: Bank::new(DEFAULT_SAMPLE_RATE),
         }
     }
 }
@@ -67,6 +89,20 @@ impl Default for JohncoderParams {
     fn default() -> Self {
         Self {
             inputs: EnumParam::new("Inputs", Inputs::MainCarrier),
+            low: hz_param("Low", 100.0, 40.0, 1_000.0),
+            high: hz_param("High", 8_000.0, 2_000.0, 16_000.0),
+            // Skewed so 100% is at the knob's centre.
+            width: FloatParam::new(
+                "Width",
+                1.0,
+                FloatRange::Skewed { min: 0.25, max: 4.0, factor: 0.5f32.ln() / (0.75f32 / 3.75).ln() },
+            )
+            .with_smoother(SmoothingStyle::Logarithmic(20.0))
+            .with_unit("%")
+            .with_value_to_string(formatters::v2s_f32_percentage(0))
+            .with_string_to_value(formatters::s2v_f32_percentage()),
+            attack: ms_param("Attack", 5.0, 0.5, 200.0),
+            release: ms_param("Release", 60.0, 5.0, 2_000.0),
             mix: FloatParam::new("Mix", 1.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -88,6 +124,22 @@ impl Default for JohncoderParams {
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
         }
     }
+}
+
+/// A frequency knob, smoothed and spread evenly in pitch.
+fn hz_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Skewed { min, max, factor: FloatRange::skew_factor(-1.5) })
+        .with_smoother(SmoothingStyle::Logarithmic(50.0))
+        .with_value_to_string(formatters::v2s_f32_hz_then_khz(0))
+        .with_string_to_value(formatters::s2v_f32_hz_then_khz())
+}
+
+/// A time knob in ms, with more of its turn given to the short times.
+fn ms_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Skewed { min, max, factor: FloatRange::skew_factor(-2.0) })
+        .with_smoother(SmoothingStyle::Logarithmic(50.0))
+        .with_unit(" ms")
+        .with_value_to_string(formatters::v2s_f32_rounded(1))
 }
 
 impl Plugin for Johncoder {
@@ -129,12 +181,14 @@ impl Plugin for Johncoder {
         _context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.sample_rate = buffer_config.sample_rate;
+        self.bank = Bank::new(self.sample_rate);
         true
     }
 
     fn reset(&mut self) {
         self.main_is_carrier
             .reset(self.params.inputs.value() == Inputs::MainCarrier);
+        self.bank.reset();
     }
 
     fn process(
@@ -155,22 +209,44 @@ impl Plugin for Johncoder {
             let fade = self.main_is_carrier.next();
             let mix = p.mix.smoothed.next();
             let output = p.output.smoothed.next();
+            let settings = BankSettings {
+                bands: BANDS,
+                low_hz: p.low.smoothed.next(),
+                high_hz: p.high.smoothed.next(),
+                width: p.width.smoothed.next(),
+                attack_ms: p.attack.smoothed.next(),
+                release_ms: p.release.smoothed.next(),
+            };
+
+            // Both inputs, left and right. A missing channel reads as silence.
+            let mut main = [0.0; 2];
+            let mut sidechain = [0.0; 2];
             for ch in 0..2 {
-                let side_s = side
+                main[ch] = frame.get_mut(ch).map_or(0.0, |s| *s);
+                sidechain[ch] = side
                     .and_then(|s| s.get(ch))
                     .and_then(|c| c.get(i))
                     .copied()
                     .unwrap_or(0.0);
-                if let Some(main_s) = frame.get_mut(ch) {
-                    let carrier = *main_s * fade + side_s * (1.0 - fade);
-                    // No vocoder yet, so the "wet" signal is the carrier itself. Mix and
-                    // Output are wired up now so their behaviour is settled early.
-                    let wet = carrier;
-                    *main_s = (carrier * (1.0 - mix) + wet * mix) * output;
+            }
+            // `fade` is 1 when the main input is the carrier, so the modulator is then the
+            // sidechain. Both crossfade together when Inputs flips, so neither jumps. The
+            // modulator is summed to mono: only its band levels are used.
+            let pick = |a: f32, b: f32| a * fade + b * (1.0 - fade);
+            let carrier = [pick(main[0], sidechain[0]), pick(main[1], sidechain[1])];
+            let modulator = pick(sidechain[0] + sidechain[1], main[0] + main[1]) * 0.5;
+
+            let wet = self.bank.process(modulator, carrier, settings);
+            for ch in 0..2 {
+                if let Some(s) = frame.get_mut(ch) {
+                    *s = (carrier[ch] * (1.0 - mix) + wet[ch] * mix) * output;
                 }
             }
         }
-        ProcessStatus::Normal
+        // Once the inputs go quiet, the bands keep closing for about the release time.
+        // Five times it is where they're practically silent.
+        let tail_s = 5.0 * p.release.value() / 1000.0;
+        ProcessStatus::Tail((tail_s * self.sample_rate) as u32)
     }
 }
 
@@ -193,3 +269,15 @@ impl Vst3Plugin for Johncoder {
 
 nice_export_clap!(Johncoder);
 nice_export_vst3!(Johncoder);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_100_percent_is_at_the_knobs_centre() {
+        let params = JohncoderParams::default();
+        let centre = params.width.preview_normalized(1.0);
+        assert!((centre - 0.5).abs() < 1e-3, "100% is at {centre}");
+    }
+}
