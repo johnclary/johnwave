@@ -165,6 +165,10 @@ pub struct JohncoderParams {
     /// makes the voice smaller, down makes it bigger. The notes stay the same.
     #[id = "formant"]
     pub formant: FloatParam,
+    /// How much the high bands are turned up against the low ones, so the bands that
+    /// carry words aren't buried under the low-mids.
+    #[id = "clarity"]
+    pub clarity: FloatParam,
     /// How much of the modulator's top end (above 5 kHz) is added straight to the
     /// output, to keep consonants crisp.
     #[id = "sibilance"]
@@ -219,6 +223,11 @@ impl Default for JohncoderParams {
                 .with_smoother(SmoothingStyle::Linear(50.0))
                 .with_unit(" st")
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            clarity: FloatParam::new("Clarity", 0.5, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
             sibilance: FloatParam::new("Sibilance", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -370,6 +379,7 @@ impl Plugin for Johncoder {
                 release_ms: p.release.smoothed.next(),
                 formant_st: p.formant.smoothed.next(),
                 flip: self.flip,
+                clarity: p.clarity.smoothed.next(),
             };
 
             // Both inputs, left and right. A missing channel reads as silence.

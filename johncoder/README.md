@@ -16,6 +16,9 @@ on the track johncoder sits on, the other through its sidechain.
   wide is smooth. The level holds steady as these change.
 - **Formant:** moves the carrier's bands up or down against the modulator's
   (±12 semitones). The voice sounds smaller or bigger, and the notes stay the same.
+- **Clarity:** tilts the bands, highs up and lows down (up to 6 dB per octave),
+  so the bands that make words understandable aren't buried under the low-mids.
+  A voice's level holds steady as it moves.
 - **Attack / Release:** how fast each band opens and closes as the voice moves.
 - **Sibilance:** adds the modulator's top end (above 5 kHz) straight to the
   output, so consonants like "s" and "t" stay crisp.

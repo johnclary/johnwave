@@ -72,6 +72,9 @@ fn step(low_hz: f32, high_hz: f32, bands: usize) -> f32 {
     (high_hz / low_hz).powf(1.0 / (bands.max(2) - 1) as f32)
 }
 
+/// How steeply Clarity tilts the bands at 100%, in dB per octave away from the pivot.
+const CLARITY_DB_PER_OCTAVE: f32 = 6.0;
+
 /// The bank's settings, read from the knobs each sample.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BankSettings {
@@ -87,6 +90,14 @@ pub struct BankSettings {
     pub formant_st: f32,
     /// Whether alternate carrier bands are flipped upside down (see `wants_flip`).
     pub flip: bool,
+    /// How much the high bands are turned up against the low ones (0..1).
+    ///
+    /// A voice has most of its energy low down, and a saw has less in each band the
+    /// higher it goes. The vocoder multiplies the two, so left flat the low-mid bands
+    /// pile up and bury the 1–4 kHz bands that make words understandable. Clarity
+    /// tilts the bands back, up to 6 dB per octave (the classic vocoder pre-emphasis),
+    /// with the overall level held.
+    pub clarity: f32,
 }
 
 pub struct Bank {
@@ -98,6 +109,8 @@ pub struct Bank {
     /// The modulator's bands, and the carrier's (the same, moved by Formant).
     coefs: [BandPassCoefs; MAX_BANDS],
     carrier_coefs: [BandPassCoefs; MAX_BANDS],
+    /// Each band's gain from Clarity.
+    tilt: [f32; MAX_BANDS],
     /// How far an envelope moves toward a louder or quieter level each sample (0..1).
     attack: f32,
     release: f32,
@@ -133,6 +146,7 @@ impl Bank {
             envelopes: [0.0; MAX_BANDS],
             coefs: [BandPassCoefs::default(); MAX_BANDS],
             carrier_coefs: [BandPassCoefs::default(); MAX_BANDS],
+            tilt: [1.0; MAX_BANDS],
             attack: 1.0,
             release: 1.0,
             makeup: MAKEUP,
@@ -163,12 +177,25 @@ impl Bank {
         let wide = 2f32.powf(octaves);
         let q = wide.sqrt() / (wide - 1.0);
         let shift = 2f32.powf(s.formant_st / 12.0);
+        // dB per octave as a power of the frequency ratio: 6 dB per octave is a ratio of
+        // about 2 per octave, so the gain is the ratio itself raised to this.
+        let tilt_power = s.clarity * CLARITY_DB_PER_OCTAVE / (20.0 * 2f32.log10());
         for i in 0..bands {
             let centre = band_centre(s.low_hz, s.high_hz, bands, i);
+            // Measured from the lowest band; where from doesn't matter, as the level is
+            // put back below.
+            self.tilt[i] = (centre / s.low_hz).powf(tilt_power);
             self.coefs[i] = BandPassCoefs::new(centre, q, self.sample_rate);
             // Bands pushed past the top of the sample rate are held just below it.
             self.carrier_coefs[i] = BandPassCoefs::new(centre * shift, q, self.sample_rate);
         }
+        // Turning the high bands up makes everything louder, so scale all the gains back
+        // until their total power is what it was flat. That holds a voice's level within
+        // about 1.5 dB from 0 to 100% (see `clarity_holds_a_voices_level`), while
+        // much brighter sounds like white noise still come up somewhat.
+        let power = self.tilt[..bands].iter().map(|t| t * t).sum::<f32>() / bands as f32;
+        let norm = power.sqrt();
+        self.tilt[..bands].iter_mut().for_each(|t| *t /= norm);
         // One-pole followers: the fraction of the gap closed each sample, so that the
         // envelope gets about 63% of the way there in the given time.
         let speed = |ms: f32| 1.0 - (-1000.0 / (ms.max(0.1) * self.sample_rate)).exp();
@@ -190,7 +217,8 @@ impl Bank {
             let env = &mut self.envelopes[b];
             let speed = if level > *env { self.attack } else { self.release };
             *env += (level - *env) * speed;
-            let gain = if flip && b % 2 == 1 { -*env } else { *env };
+            let gain = *env * self.tilt[b];
+            let gain = if flip && b % 2 == 1 { -gain } else { gain };
             for (ch, out) in out.iter_mut().enumerate() {
                 *out += self.carrier[ch][b].process(carrier[ch], self.carrier_coefs[b]) * gain;
             }
@@ -216,6 +244,7 @@ mod tests {
             release_ms: 50.0,
             formant_st: 0.0,
             flip: true,
+            clarity: 0.0,
         }
     }
 
@@ -335,6 +364,44 @@ mod tests {
             let straight = gap(false);
             assert!(straight > 2.5, "{bands} bands, straight: {straight:.1} dB");
         }
+    }
+
+    #[test]
+    fn clarity_holds_a_voices_level() {
+        // A dark noise (low-passed around 300 Hz) stands in for a voice, which has most
+        // of its energy low down. Turning Clarity up shouldn't change how loud it is.
+        let level = |clarity| {
+            let mut m = Noise(7);
+            let mut c = Noise(8);
+            let mut lp = 0.0;
+            let modulator = |_| {
+                lp += (m.next() - lp) * 0.04;
+                lp
+            };
+            let (_, rms) = run(BankSettings { clarity, ..settings() }, modulator, |_| c.next());
+            20.0 * rms.log10()
+        };
+        let flat = level(0.0);
+        for clarity in [0.25, 0.5, 0.75, 1.0] {
+            let db = level(clarity) - flat;
+            assert!(db.abs() < 2.0, "clarity {clarity}: {db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn clarity_tilts_the_high_bands_up_against_the_low() {
+        // A carrier sine on a low band and on a high band, with every band open. At
+        // 100% Clarity the high one should gain 6 dB per octave on the low one.
+        let s = settings();
+        let low = band_centre(s.low_hz, s.high_hz, s.bands, 3);
+        let high = band_centre(s.low_hz, s.high_hz, s.bands, 12);
+        let gap = |clarity| {
+            let s = BankSettings { clarity, ..s };
+            sine_through_open_bank_db(s, high) - sine_through_open_bank_db(s, low)
+        };
+        let tilted = gap(1.0) - gap(0.0);
+        let wanted = (high / low).log2() * CLARITY_DB_PER_OCTAVE;
+        assert!((tilted - wanted).abs() < 1.0, "tilted {tilted:.1} dB, wanted {wanted:.1}");
     }
 
     #[test]

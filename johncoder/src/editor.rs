@@ -95,6 +95,7 @@ impl JohncoderEditor {
                 ui.add(Knob::new(&p.high, setter, "High"));
                 ui.add(Knob::new(&p.width, setter, "Width"));
                 ui.add(Knob::new(&p.formant, setter, "Formant"));
+                ui.add(Knob::new(&p.clarity, setter, "Clarity"));
             });
         });
 
