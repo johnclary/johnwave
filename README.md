@@ -6,7 +6,7 @@ A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https
 
 ## Getting started
 
-See the [installation guide](/install.md).The synth has a [user manual](/johnwave/docs/user_manual.md).
+See the [installation guide](/install.md). The synth has a [user manual](/johnwave/docs/user_manual.md).
 
 ## What's in this repo
 
