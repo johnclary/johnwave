@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 mod bank;
 mod editor;
-use bank::{Bank, BankSettings, MAX_BANDS};
+use bank::{wants_flip, Bank, BankSettings, MAX_BANDS};
 use editor::JohncoderEditor;
 use shared::fade::SwitchFade;
 use shared::filter::{Filter, FilterSlope, FilterType};
@@ -38,9 +38,13 @@ pub struct Johncoder {
     /// How many bands the bank is running. Lags the Bands control while `duck` fades
     /// the vocoder out to change it.
     bands: usize,
-    /// The vocoded sound's level while changing the band count: it fades out, the bank
-    /// starts fresh with the new count, and it fades back in. Every band's centre moves
-    /// when the count does, so cutting straight over would click.
+    /// Whether the bank is flipping alternate bands (see `bank::wants_flip`). Follows
+    /// Width, and like `bands` lags it while `duck` fades the vocoder out to change it.
+    flip: bool,
+    /// The vocoded sound's level while changing the band count or flipping: it fades
+    /// out, the change is made, and it fades back in. Every band's centre moves when the
+    /// count does, and half the bands turn upside down on a flip, so cutting straight
+    /// over would click.
     duck: SwitchFade,
     /// Keeps only the modulator's top end, for Sibilance.
     sibilance_filter: Filter,
@@ -182,6 +186,7 @@ impl Default for Johncoder {
             main_is_carrier: SwitchFade::default(),
             bank: Bank::new(DEFAULT_SAMPLE_RATE),
             bands: Bands::B16.count(),
+            flip: true,
             duck: SwitchFade::default(),
             sibilance_filter: Filter::default(),
             meters: Arc::new(Meters::default()),
@@ -314,6 +319,8 @@ impl Plugin for Johncoder {
             .reset(self.params.inputs.value() == Inputs::MainCarrier);
         self.bank.reset();
         self.bands = self.params.bands.value().count();
+        // Start in the right mode for where Width sits, with nothing to fade through.
+        self.flip = wants_flip(self.params.width.value(), true);
         self.duck.reset(true);
         self.sibilance_filter.reset();
     }
@@ -338,23 +345,31 @@ impl Plugin for Johncoder {
             let mix = p.mix.smoothed.next();
             let output = p.output.smoothed.next();
 
-            // Bands changed: fade the vocoder out, and once it's silent, switch to the
-            // new count with empty filters and fade back in.
-            self.duck.update(wanted_bands == self.bands, self.sample_rate);
+            // Bands changed, or Width crossed the flip point: fade the vocoder out, and
+            // once it's silent, make the change and fade back in. A new count also starts
+            // with empty filters.
+            let width = p.width.smoothed.next();
+            let wanted_flip = wants_flip(width, self.flip);
+            self.duck
+                .update(wanted_bands == self.bands && wanted_flip == self.flip, self.sample_rate);
             let duck = self.duck.next();
-            if wanted_bands != self.bands && duck <= 0.0 {
-                self.bands = wanted_bands;
-                self.bank.reset();
+            if duck <= 0.0 {
+                if wanted_bands != self.bands {
+                    self.bands = wanted_bands;
+                    self.bank.reset();
+                }
+                self.flip = wanted_flip;
             }
 
             let settings = BankSettings {
                 bands: self.bands,
                 low_hz: p.low.smoothed.next(),
                 high_hz: p.high.smoothed.next(),
-                width: p.width.smoothed.next(),
+                width,
                 attack_ms: p.attack.smoothed.next(),
                 release_ms: p.release.smoothed.next(),
                 formant_st: p.formant.smoothed.next(),
+                flip: self.flip,
             };
 
             // Both inputs, left and right. A missing channel reads as silence.

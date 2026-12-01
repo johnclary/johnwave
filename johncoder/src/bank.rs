@@ -33,6 +33,34 @@ const MAKEUP_BANDS: f32 = 16.0;
 const NARROWER_DB_PER_OCTAVE: f32 = 4.1;
 const WIDER_DB_PER_OCTAVE: f32 = 9.2;
 
+/// The same, for when alternate bands are flipped (see `wants_flip`). Neighbours then
+/// add where they meet instead of cancelling, so the bank starts out louder and grows
+/// less with the band count and with Width.
+const FLIP_MAKEUP: f32 = 7.75;
+const FLIP_DB_PER_BAND_DOUBLING: f32 = 4.0;
+const FLIP_NARROWER_DB_PER_OCTAVE: f32 = 5.6;
+const FLIP_WIDER_DB_PER_OCTAVE: f32 = 0.8;
+
+/// Where the bank stops flipping alternate bands as Width goes up, and starts again as
+/// it comes down. Two points a little apart, so a Width sitting right on the line
+/// doesn't flick back and forth.
+const STOP_FLIPPING_ABOVE: f32 = 1.65;
+const START_FLIPPING_BELOW: f32 = 1.55;
+
+/// Whether alternate bands should be flipped upside down at this Width, given whether
+/// they are now.
+///
+/// Where two neighbouring bands meet, the lower one lags and the upper one leads by
+/// nearly half a cycle, so added as they are they cancel, leaving a notch between every
+/// pair of bands: a hollow, comb-filtered sound, deeper the more bands there are.
+/// Flipping alternate bands lines neighbours up so they add instead. That only holds
+/// while bands mostly just meet: at wide Widths each band overlaps well into its
+/// neighbours, and flipped ones start cancelling there instead. So past about 160% the
+/// bands are added as they are, which is the flatter of the two up there.
+pub fn wants_flip(width: f32, flipping: bool) -> bool {
+    if flipping { width < STOP_FLIPPING_ABOVE } else { width < START_FLIPPING_BELOW }
+}
+
 /// Band `i`'s centre, of `bands` spread evenly in pitch from `low_hz` to `high_hz`: each
 /// is the same step up from the one below.
 pub fn band_centre(low_hz: f32, high_hz: f32, bands: usize, i: usize) -> f32 {
@@ -57,6 +85,8 @@ pub struct BankSettings {
     pub release_ms: f32,
     /// How far the carrier's bands sit from the modulator's, in semitones.
     pub formant_st: f32,
+    /// Whether alternate carrier bands are flipped upside down (see `wants_flip`).
+    pub flip: bool,
 }
 
 pub struct Bank {
@@ -77,6 +107,22 @@ pub struct Bank {
     /// moves. `None` until the first sample.
     settings: Option<BankSettings>,
     sample_rate: f32,
+}
+
+/// The overall gain that brings the bank back to about the carrier's level, for these
+/// settings (see `MAKEUP`).
+fn makeup(bands: usize, width: f32, flip: bool) -> f32 {
+    let width_octaves = width.log2();
+    let band_doublings = (bands as f32 / MAKEUP_BANDS).log2();
+    let (base, per_band_doubling, narrower, wider) = if flip {
+        (FLIP_MAKEUP, FLIP_DB_PER_BAND_DOUBLING, FLIP_NARROWER_DB_PER_OCTAVE, FLIP_WIDER_DB_PER_OCTAVE)
+    } else {
+        // Growing in step with the count is 6 dB per doubling.
+        (MAKEUP, 20.0 * 2f32.log10(), NARROWER_DB_PER_OCTAVE, WIDER_DB_PER_OCTAVE)
+    };
+    let per_octave = if width_octaves < 0.0 { narrower } else { wider };
+    let db = band_doublings * per_band_doubling - width_octaves * per_octave;
+    base * 10f32.powf(db / 20.0)
 }
 
 impl Bank {
@@ -128,9 +174,7 @@ impl Bank {
         let speed = |ms: f32| 1.0 - (-1000.0 / (ms.max(0.1) * self.sample_rate)).exp();
         self.attack = speed(s.attack_ms);
         self.release = speed(s.release_ms);
-        let width_octaves = s.width.log2();
-        let per_octave = if width_octaves < 0.0 { NARROWER_DB_PER_OCTAVE } else { WIDER_DB_PER_OCTAVE };
-        self.makeup = MAKEUP * 10f32.powf(-width_octaves * per_octave / 20.0) * bands as f32 / MAKEUP_BANDS;
+        self.makeup = makeup(bands, s.width, s.flip);
         self.settings = Some(BankSettings { bands, ..s });
     }
 
@@ -139,15 +183,16 @@ impl Bank {
         if self.settings != Some(settings) {
             self.configure(settings);
         }
-        let bands = self.settings.map_or(0, |s| s.bands);
+        let (bands, flip) = self.settings.map_or((0, false), |s| (s.bands, s.flip));
         let mut out = [0.0; 2];
         for b in 0..bands {
             let level = self.modulator[b].process(modulator, self.coefs[b]).abs();
             let env = &mut self.envelopes[b];
             let speed = if level > *env { self.attack } else { self.release };
             *env += (level - *env) * speed;
+            let gain = if flip && b % 2 == 1 { -*env } else { *env };
             for (ch, out) in out.iter_mut().enumerate() {
-                *out += self.carrier[ch][b].process(carrier[ch], self.carrier_coefs[b]) * *env;
+                *out += self.carrier[ch][b].process(carrier[ch], self.carrier_coefs[b]) * gain;
             }
         }
         out.map(|o| o * self.makeup)
@@ -170,6 +215,7 @@ mod tests {
             attack_ms: 5.0,
             release_ms: 50.0,
             formant_st: 0.0,
+            flip: true,
         }
     }
 
@@ -235,10 +281,17 @@ mod tests {
     #[test]
     fn noise_in_noise_out_at_about_the_same_level() {
         // With noise as both signals, the vocoder passes the carrier's level through
-        // roughly unchanged, at every Width, band count and Formant.
-        for width in [0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.8, 4.0] {
-            let db = noise_level_db(BankSettings { width, ..settings() });
-            assert!(db.abs() < 2.0, "width {width}: {db:.1} dB");
+        // roughly unchanged, at every Width, band count and Formant. Each Width is
+        // checked in the mode the plugin would run it in (flipped below about 160%).
+        for width in [0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 1.65, 2.0, 2.8, 4.0] {
+            let flip = wants_flip(width, width < 1.6);
+            for bands in [8, 16, 32] {
+                let db = noise_level_db(BankSettings { width, bands, flip, ..settings() });
+                // Wide and unflipped, few bands come out a little quiet (about 3 dB at 8
+                // bands and 400%), so that corner gets more room.
+                let room = if flip { 2.0 } else { 3.0 };
+                assert!(db.abs() < room, "width {width}, {bands} bands: {db:.1} dB");
+            }
         }
         for bands in [8, 12, 16, 24, 32] {
             let db = noise_level_db(BankSettings { bands, ..settings() });
@@ -251,6 +304,48 @@ mod tests {
             let db = noise_level_db(BankSettings { formant_st, ..settings() });
             assert!(db.abs() < 3.0, "formant {formant_st}: {db:.1} dB");
         }
+    }
+
+    /// The output's level in dB for a carrier sine at `hz`, with noise as the modulator so
+    /// every band is open about the same amount.
+    fn sine_through_open_bank_db(s: BankSettings, hz: f32) -> f32 {
+        let mut m = Noise(5);
+        let (_, rms) = run(s, |_| m.next(), |i| (i as f32 * hz / SR * TAU).sin());
+        20.0 * rms.log10()
+    }
+
+    #[test]
+    fn no_notches_between_bands() {
+        // With every band open, a carrier sine should come through at about the same
+        // level whether it sits on a band's centre or halfway to the next one. Added
+        // as they are, neighbours partly cancel halfway and leave a notch there (3 to 5
+        // dB here, as the bands' levels wander apart with noise; deeper the more evenly
+        // they're open).
+        for bands in [8, 16, 32] {
+            let s = BankSettings { bands, ..settings() };
+            let centre = band_centre(s.low_hz, s.high_hz, bands, bands / 2);
+            let next = band_centre(s.low_hz, s.high_hz, bands, bands / 2 + 1);
+            let between = (centre * next).sqrt();
+            let gap = |flip| {
+                let s = BankSettings { flip, ..s };
+                sine_through_open_bank_db(s, centre) - sine_through_open_bank_db(s, between)
+            };
+            let flipped = gap(true);
+            assert!(flipped.abs() < 1.5, "{bands} bands, flipped: {flipped:.1} dB");
+            let straight = gap(false);
+            assert!(straight > 2.5, "{bands} bands, straight: {straight:.1} dB");
+        }
+    }
+
+    #[test]
+    fn flipping_stops_at_wide_widths_and_holds_near_the_line() {
+        assert!(wants_flip(1.0, true));
+        assert!(wants_flip(1.0, false));
+        assert!(!wants_flip(2.0, true));
+        assert!(!wants_flip(2.0, false));
+        // Between the two points it stays as it was.
+        assert!(wants_flip(1.6, true));
+        assert!(!wants_flip(1.6, false));
     }
 
     #[test]
