@@ -112,8 +112,11 @@ Then rescan in your DAW.
 
 ## Todo
 
+- update install instructions and document universal build
+- add lfo to reverb
 - missing readouts for some toggles. PAR/SER filter processing, LFO sync... 
 - show mod adjustments in readout
 - ability to type in param values (with right click?)
-- more mod targets: porta glide speed, amp env (adsr)
+- ability to edit lfo shape while modding
+- ability to mod mod env shape
 - 2× oversampling around the filter, to cut back on Drive's aliasing turns
