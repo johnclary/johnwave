@@ -17,7 +17,7 @@ The synth also has a [user manual](/johnwave/docs/user_manual.md).
 | `johnwave/`  | The synth                                                                              |
 | `johnverb/`  | A companion reverb effect built from the same parts ([README](/johnverb/README.md))    |
 | `johncoder/` | A filter-bank vocoder, also built from the same parts ([README](/johncoder/README.md)) |
-| `shared/`    | The UI kit and DSP the plugins share                                                   |
+| `shared/`    | The UI kit, DSP and mod routing the plugins share                                      |
 | `xtask/`     | The `cargo xtask bundle` build command                                                 |
 | `tools/`     | Dev helpers, like `chord.py`                                                           |
 
@@ -118,7 +118,6 @@ Then rescan in your DAW.
 
 ## Todo
 
-- add lfo to reverb
 - missing readouts for some toggles. PAR/SER filter processing, LFO sync...
 - show mod adjustments in readout
 - ability to type in param values (with right click?)
