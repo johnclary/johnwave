@@ -378,8 +378,8 @@ impl JohnwaveEditor {
                     });
                 });
 
-                // The chips arm a source for mod mode. Two of them are the Mod Env and
-                // LFO just below, so they share one panel.
+                // The chips arm a source for mod mode. Three of them are the Mod Env and
+                // LFOs just below, so they share one panel.
                 panel(ui, "Modulation", |ui| {
                     sub_label(ui, "Source Select");
                     mod_chips(ui, &p.mod_slots);
@@ -397,23 +397,30 @@ impl JohnwaveEditor {
                     ui.separator();
                     ui.add_space(below_line);
 
+                    // LFO 1 and LFO 2 share this spot: the tabs (where a label would be)
+                    // pick whose controls show. A hidden tab's dot means that LFO is routed
+                    // somewhere.
+                    ui.add_space(6.0);
+                    let marks = [is_routed(&p.mod_slots, ModSource::Lfo), is_routed(&p.mod_slots, ModSource::Lfo2)];
+                    ui.horizontal(|ui| lfo_tabs(ui, &p.lfo_tab, marks));
+                    let lfo = if p.lfo_tab.load(Ordering::Relaxed) == LFO_TAB_2 { &p.lfo2 } else { &p.lfo };
+
                     // Only one of Rate / Sync Rate is in charge, so grey out the other.
-                    let synced = p.lfo_sync.value();
-                    let lfo_shape = p.lfo_shape.value();
-                    sub_label(ui, "LFO");
+                    let synced = lfo.sync.value();
+                    let lfo_shape = lfo.shape.value();
                     knob_row(ui, |ui| {
                         knob_wave(ui, false, |phase| crate::lfo::wave(phase, lfo_shape, KNOB_WAVE_EDGE));
-                        ui.add(Knob::new(&p.lfo_shape, &setter, "Shape"));
-                        ui.add_enabled(!synced, Knob::new(&p.lfo_rate, &setter, "Rate"));
+                        ui.add(Knob::new(&lfo.shape, &setter, "Shape"));
+                        ui.add_enabled(!synced, Knob::new(&lfo.rate, &setter, "Rate"));
                         // Right of centre fades the LFO in on each note, left fades it out.
-                        ui.add(Knob::new(&p.lfo_fade, &setter, "Fade").bipolar());
+                        ui.add(Knob::new(&lfo.fade, &setter, "Fade").bipolar());
                     });
                     ui.add_space(6.0);
                     // The sync rate sits right after Sync, since that's what it belongs to.
                     ui.horizontal(|ui| {
-                        toggle_button(ui, "RETRIG", &p.lfo_retrigger, &setter);
-                        toggle_button(ui, "SYNC", &p.lfo_sync, &setter);
-                        ui.add_enabled_ui(synced, |ui| stepper(ui, &p.lfo_division, &setter));
+                        toggle_button(ui, "RETRIG", &lfo.retrigger, &setter);
+                        toggle_button(ui, "SYNC", &lfo.sync, &setter);
+                        ui.add_enabled_ui(synced, |ui| stepper(ui, &lfo.division, &setter));
                     });
                 });
                 // Without the spare room spread inside it.
@@ -564,7 +571,8 @@ fn mod_chips(ui: &mut egui::Ui, slots: &[ModSlotParams]) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (source, label) in [
-            (ModSource::Lfo, "LFO"),
+            (ModSource::Lfo, "LFO 1"),
+            (ModSource::Lfo2, "LFO 2"),
             (ModSource::ModEnv, "ENV"),
             (ModSource::Velocity, "VEL"),
             (ModSource::Random, "RAND"),
@@ -896,6 +904,10 @@ fn view_switch(ui: &mut egui::Ui, setting: &AtomicU8, choices: &[(u8, &str)]) {
 pub const FILTER_TAB_1: u8 = 0;
 pub const FILTER_TAB_2: u8 = 1;
 
+/// Which LFO the Modulation panel shows (`SynthParams::lfo_tab`).
+pub const LFO_TAB_1: u8 = 0;
+pub const LFO_TAB_2: u8 = 1;
+
 /// The Filter panel's `F1  F2` tabs (see `shared::widgets::tabs`). `marks` says which
 /// tabs have routes. F2's label dims while Filter 2 is off.
 fn filter_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2], filter2_on: bool) {
@@ -905,6 +917,18 @@ fn filter_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2], filter2_
         &[
             Tab { value: FILTER_TAB_1, label: "F1", name: "Filter 1", off: false, marked: marks[0] },
             Tab { value: FILTER_TAB_2, label: "F2", name: "Filter 2", off: !filter2_on, marked: marks[1] },
+        ],
+    );
+}
+
+/// The Modulation panel's `LFO 1  LFO 2` tabs. `marks` says which LFOs are routed.
+fn lfo_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2]) {
+    crate::widgets::tabs(
+        ui,
+        setting,
+        &[
+            Tab { value: LFO_TAB_1, label: "LFO 1", name: "LFO 1", off: false, marked: marks[0] },
+            Tab { value: LFO_TAB_2, label: "LFO 2", name: "LFO 2", off: false, marked: marks[1] },
         ],
     );
 }

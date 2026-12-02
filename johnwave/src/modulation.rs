@@ -1,7 +1,7 @@
 //! Modulation routing: which source moves which destination, and by how much.
 //!
-//! A *source* is something that changes over time on its own (the LFO, the Mod Env,
-//! the note's velocity, the LFO's random sample & hold). A *destination* is a sound setting it can move (Morph,
+//! A *source* is something that changes over time on its own (the two LFOs, the Mod
+//! Env, the note's velocity, LFO 1's random sample & hold). A *destination* is a sound setting it can move (Morph,
 //! Cutoff, ...). A *route* connects one source to one destination with an amount.
 //!
 //! Each voice works out its source values every sample, runs them through the routes,
@@ -33,24 +33,27 @@ use std::sync::Arc;
 /// Things that can modulate. Values are −1..=1 (bipolar) or 0..=1 (unipolar).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ModSource {
-    /// −1..=1
+    /// −1..=1, LFO 1's wave.
     Lfo,
+    /// −1..=1, LFO 2's wave.
+    Lfo2,
     /// 0..=1
     ModEnv,
     /// 0..=1, how hard the key was hit.
     Velocity,
-    /// −1..=1, the LFO's sample & hold output: a new random level each LFO cycle.
+    /// −1..=1, LFO 1's sample & hold output: a new random level each LFO 1 cycle.
     Random,
 }
 
 impl ModSource {
     /// Every source, in the order the window lists them.
-    pub const ALL: [ModSource; 4] = [ModSource::Lfo, ModSource::ModEnv, ModSource::Velocity, ModSource::Random];
+    pub const ALL: [ModSource; 5] =
+        [ModSource::Lfo, ModSource::Lfo2, ModSource::ModEnv, ModSource::Velocity, ModSource::Random];
 
     /// The lowest and highest values this source can reach.
     pub fn range(self) -> (f32, f32) {
         match self {
-            ModSource::Lfo | ModSource::Random => (-1.0, 1.0),
+            ModSource::Lfo | ModSource::Lfo2 | ModSource::Random => (-1.0, 1.0),
             ModSource::ModEnv | ModSource::Velocity => (0.0, 1.0),
         }
     }
@@ -131,8 +134,11 @@ pub enum SlotSource {
     #[id = "off"]
     Off,
     #[id = "lfo"]
-    #[name = "LFO"]
+    #[name = "LFO 1"]
     Lfo,
+    #[id = "lfo2"]
+    #[name = "LFO 2"]
+    Lfo2,
     #[id = "menv"]
     #[name = "Mod Env"]
     ModEnv,
@@ -147,6 +153,7 @@ impl SlotSource {
     pub fn of(source: ModSource) -> SlotSource {
         match source {
             ModSource::Lfo => SlotSource::Lfo,
+            ModSource::Lfo2 => SlotSource::Lfo2,
             ModSource::ModEnv => SlotSource::ModEnv,
             ModSource::Velocity => SlotSource::Velocity,
             ModSource::Random => SlotSource::Random,
@@ -163,6 +170,7 @@ impl SlotSource {
         match self {
             SlotSource::Off => None,
             SlotSource::Lfo => Some(ModSource::Lfo),
+            SlotSource::Lfo2 => Some(ModSource::Lfo2),
             SlotSource::ModEnv => Some(ModSource::ModEnv),
             SlotSource::Velocity => Some(ModSource::Velocity),
             SlotSource::Random => Some(ModSource::Random),
@@ -368,6 +376,7 @@ impl Routes {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct ModSources {
     pub lfo: f32,
+    pub lfo2: f32,
     pub mod_env: f32,
     pub velocity: f32,
     pub random: f32,
@@ -377,6 +386,7 @@ impl ModSources {
     pub fn get(&self, source: ModSource) -> f32 {
         match source {
             ModSource::Lfo => self.lfo,
+            ModSource::Lfo2 => self.lfo2,
             ModSource::ModEnv => self.mod_env,
             ModSource::Velocity => self.velocity,
             ModSource::Random => self.random,
@@ -468,7 +478,7 @@ pub fn mod_offset(routes: &Routes, dest: ModDest, source: ModSource, value: f32)
 /// The newest voice's source values, passed from the audio thread to the window for
 /// the live tick. One atomic number per source (like the screen's Morph), NaN while
 /// nothing is playing.
-pub struct LiveSources([AtomicF32; 4]);
+pub struct LiveSources([AtomicF32; ModSource::ALL.len()]);
 
 impl Default for LiveSources {
     fn default() -> Self {
@@ -481,9 +491,10 @@ impl LiveSources {
     fn index(source: ModSource) -> usize {
         match source {
             ModSource::Lfo => 0,
-            ModSource::ModEnv => 1,
-            ModSource::Velocity => 2,
-            ModSource::Random => 3,
+            ModSource::Lfo2 => 1,
+            ModSource::ModEnv => 2,
+            ModSource::Velocity => 3,
+            ModSource::Random => 4,
         }
     }
 
@@ -508,6 +519,7 @@ mod tests {
 
     const SOURCES: ModSources = ModSources {
         lfo: -0.5,
+        lfo2: 0.6,
         mod_env: 0.8,
         velocity: 1.0,
         random: 0.3,

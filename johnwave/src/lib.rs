@@ -24,7 +24,7 @@ use modulation::{enum_id, LiveSources, ModSlotParams, Routes, SlotDest, SlotSour
 use nice_plug::plugin::ParamValue;
 use notes::NoteStack;
 use screen::{OutputCapture, SharedScreen};
-use voice::{Porta, VoiceParams, VoicePool};
+use voice::{LfoSettings, Porta, VoiceParams, VoicePool};
 use editor::JohnwaveEditor;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 
@@ -36,9 +36,10 @@ pub struct Johnwave {
     voices: VoicePool,
     /// Held keys, most recent last. Only used in mono mode (last-note priority).
     notes: NoteStack,
-    /// An LFO that always runs. With retrigger off, every voice follows it, so they all
-    /// wobble in step (and, when synced, in time with the song).
-    free_lfo: Lfo,
+    /// One always-running copy of each LFO. With an LFO's retrigger off, every voice
+    /// follows its copy, so they all wobble in step (and, when synced, in time with the
+    /// song).
+    free_lfos: [Lfo; 2],
     /// The mode in effect last sample, to detect when the Voice Mode switch changes.
     mode: VoiceMode,
     /// The pitch bend wheel, 0..1 with 0.5 = centred. Smoothed, because MIDI sends the
@@ -116,25 +117,13 @@ pub struct SynthParams {
     #[id = "uni_width"]
     pub unison_width: FloatParam,
 
-    /// LFO speed in Hz.
-    #[id = "lfo_rate"]
-    pub lfo_rate: FloatParam,
-    /// The LFO's wave: 0 = sine, 33% = triangle, 67% = saw, 100% = square.
-    #[id = "lfo_shape"]
-    pub lfo_shape: FloatParam,
-    /// Restart the LFO cycle on each fresh (non-legato) note.
-    #[id = "lfo_retrig"]
-    pub lfo_retrigger: BoolParam,
-    /// Follow the DAW's tempo instead of the LFO Rate knob.
-    #[id = "lfo_sync"]
-    pub lfo_sync: BoolParam,
-    /// Cycle length when synced.
-    #[id = "lfo_div"]
-    pub lfo_division: EnumParam<SyncDivision>,
-    /// Fades the LFO in (positive) or out (negative) over this many ms from each note's
-    /// start. 0 = Off.
-    #[id = "lfo_fade"]
-    pub lfo_fade: FloatParam,
+    // The two LFOs. `id_prefix` puts "lfo_" or "lfo2_" in front of each id inside
+    // `LfoParams`, so LFO 1's are `lfo_rate`, `lfo_shape`, ... as they were before there
+    // was an LFO 2, and old patches load.
+    #[nested(id_prefix = "lfo")]
+    pub lfo: LfoParams,
+    #[nested(id_prefix = "lfo2")]
+    pub lfo2: LfoParams,
 
     /// Which part of the sound the filter keeps (low-pass, high-pass, ...).
     #[id = "filter_type"]
@@ -257,6 +246,67 @@ pub struct SynthParams {
     /// Which filter the Filter panel shows: `editor::FILTER_TAB_1` or `FILTER_TAB_2`.
     #[persist = "filter_tab"]
     pub filter_tab: Arc<AtomicU8>,
+    /// Which LFO the Modulation panel shows: `editor::LFO_TAB_1` or `LFO_TAB_2`.
+    #[persist = "lfo_tab"]
+    pub lfo_tab: Arc<AtomicU8>,
+}
+
+impl SynthParams {
+    /// Both LFOs' settings, LFO 1 first.
+    pub fn lfos(&self) -> [&LfoParams; 2] {
+        [&self.lfo, &self.lfo2]
+    }
+}
+
+/// One LFO's settings. `SynthParams` holds two of these (see its `id_prefix`es).
+#[derive(Params)]
+pub struct LfoParams {
+    /// Speed in Hz.
+    #[id = "rate"]
+    pub rate: FloatParam,
+    /// The wave: 0 = sine, 33% = triangle, 67% = saw, 100% = square.
+    #[id = "shape"]
+    pub shape: FloatParam,
+    /// Restart the cycle on each fresh (non-legato) note.
+    #[id = "retrig"]
+    pub retrigger: BoolParam,
+    /// Follow the DAW's tempo instead of the Rate knob.
+    #[id = "sync"]
+    pub sync: BoolParam,
+    /// Cycle length when synced.
+    #[id = "div"]
+    pub division: EnumParam<SyncDivision>,
+    /// Fades the LFO in (positive) or out (negative) over this many ms from each note's
+    /// start. 0 = Off.
+    #[id = "fade"]
+    pub fade: FloatParam,
+}
+
+impl LfoParams {
+    /// LFO `number` (1 or 2), named so the DAW can tell them apart, starting at `rate_hz`.
+    fn new(number: usize, rate_hz: f32) -> Self {
+        Self {
+            rate: FloatParam::new(
+                format!("LFO {number} Rate"),
+                rate_hz,
+                FloatRange::Skewed {
+                    min: 0.05,
+                    max: 20.0,
+                    factor: FloatRange::skew_factor(-2.0),
+                },
+            )
+            .with_unit(" Hz")
+            .with_value_to_string(formatters::v2s_f32_rounded(2)),
+            shape: FloatParam::new(format!("LFO {number} Shape"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_value_to_string(Arc::new(shape_name))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+            retrigger: BoolParam::new(format!("LFO {number} Retrigger"), true),
+            sync: BoolParam::new(format!("LFO {number} Sync"), false),
+            division: EnumParam::new(format!("LFO {number} Sync Rate"), SyncDivision::Quarter),
+            fade: lfo_fade_param(number),
+        }
+    }
 }
 
 /// An envelope time knob in milliseconds. It's skewed so the short times get more
@@ -298,9 +348,9 @@ fn ms_from_text(text: &str) -> Option<f32> {
 
 /// The LFO Fade knob: −10 s (fade out) to +10 s (fade in), Off in the middle. Skewed
 /// both ways from the centre, so short fades get most of the knob.
-fn lfo_fade_param() -> FloatParam {
+fn lfo_fade_param(number: usize) -> FloatParam {
     FloatParam::new(
-        "LFO Fade",
+        format!("LFO {number} Fade"),
         0.0,
         FloatRange::SymmetricalSkewed {
             min: -lfo::MAX_FADE_MS,
@@ -413,25 +463,9 @@ impl Default for SynthParams {
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
 
-            lfo_rate: FloatParam::new(
-                "LFO Rate",
-                1.0,
-                FloatRange::Skewed {
-                    min: 0.05,
-                    max: 20.0,
-                    factor: FloatRange::skew_factor(-2.0),
-                },
-            )
-            .with_unit(" Hz")
-            .with_value_to_string(formatters::v2s_f32_rounded(2)),
-            lfo_shape: FloatParam::new("LFO Shape", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
-                .with_smoother(SmoothingStyle::Linear(20.0))
-                .with_value_to_string(Arc::new(shape_name))
-                .with_string_to_value(formatters::s2v_f32_percentage()),
-            lfo_retrigger: BoolParam::new("LFO Retrigger", true),
-            lfo_sync: BoolParam::new("LFO Sync", false),
-            lfo_division: EnumParam::new("LFO Sync Rate", SyncDivision::Quarter),
-            lfo_fade: lfo_fade_param(),
+            // LFO 2 starts slower, so the two are easy to tell apart.
+            lfo: LfoParams::new(1, 1.0),
+            lfo2: LfoParams::new(2, 0.5),
 
             cutoff: FloatParam::new(
                 "Cutoff",
@@ -579,6 +613,7 @@ impl Default for SynthParams {
             screen_spectrum: Arc::new(AtomicBool::new(true)),
             screen_view: Arc::new(AtomicU8::new(editor::SCREEN_VIEW_WAVE)),
             filter_tab: Arc::new(AtomicU8::new(editor::FILTER_TAB_1)),
+            lfo_tab: Arc::new(AtomicU8::new(editor::LFO_TAB_1)),
         }
     }
 }
@@ -707,7 +742,7 @@ impl Default for Johnwave {
             sample_rate: 44_100.0,
             voices: VoicePool::default(),
             notes: NoteStack::default(),
-            free_lfo: Lfo::default(),
+            free_lfos: Default::default(),
             mode: VoiceMode::Poly,
             bend: centred_bend(),
             crush_fade: SwitchFade::default(),
@@ -776,23 +811,25 @@ impl Johnwave {
         }
     }
 
-    /// The LFO speed for this block: the Rate knob, or the note value at the DAW's
-    /// tempo when synced. When synced, the playing song and Retrigger off, the shared LFO
-    /// is also lined up with the song position, so its cycle always lands on the beat.
-    fn update_lfo_rate(&mut self, transport: &Transport) -> f32 {
-        if !self.params.lfo_sync.value() {
-            return self.params.lfo_rate.value();
+    /// LFO `i`'s speed for this block (0 = LFO 1): its Rate knob, or the note value at
+    /// the DAW's tempo when synced. When synced, the playing song and Retrigger off, its
+    /// shared copy is also lined up with the song position, so its cycle always lands on
+    /// the beat.
+    fn update_lfo_rate(&mut self, i: usize, transport: &Transport) -> f32 {
+        let lfo = self.params.lfos()[i];
+        if !lfo.sync.value() {
+            return lfo.rate.value();
         }
-        let division = self.params.lfo_division.value();
+        let division = lfo.division.value();
         let bpm = transport.tempo.unwrap_or(120.0);
         // Length of a bar in quarter notes: 4 in 4/4, 3 in 3/4, 3.5 in 7/8...
         let bar_beats = match (transport.time_sig_numerator, transport.time_sig_denominator) {
             (Some(num), Some(den)) if num > 0 && den > 0 => num as f64 * 4.0 / den as f64,
             _ => 4.0,
         };
-        if transport.playing && !self.params.lfo_retrigger.value() {
+        if transport.playing && !lfo.retrigger.value() {
             if let Some(pos) = transport.pos_beats() {
-                self.free_lfo.set_phase(division.phase_at(pos, bar_beats));
+                self.free_lfos[i].set_phase(division.phase_at(pos, bar_beats));
             }
         }
         division.rate_hz(bpm, bar_beats)
@@ -918,7 +955,7 @@ impl Plugin for Johnwave {
     fn reset(&mut self) {
         self.voices.reset();
         self.notes.clear();
-        self.free_lfo.reset();
+        self.free_lfos.iter_mut().for_each(Lfo::reset);
         self.bend.reset(0.5);
         // Start at the switches' positions, with no fade.
         self.crush_fade.reset(self.params.crush_on.value());
@@ -933,8 +970,8 @@ impl Plugin for Johnwave {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let lfo_rate = self.update_lfo_rate(context.transport());
-        let shared_lfo_on = !self.params.lfo_retrigger.value();
+        let transport = context.transport();
+        let lfo_rates = [self.update_lfo_rate(0, transport), self.update_lfo_rate(1, transport)];
         let mut next_event = context.next_event();
 
         // The Crush, Osc 2, Filter 2 and PAR switches fade rather than jump.
@@ -976,8 +1013,19 @@ impl Plugin for Johnwave {
             }
 
             // Read every knob once per sample, then share the values with all voices.
-            let lfo_shape = self.params.lfo_shape.smoothed.next();
-            let shared = self.free_lfo.next(lfo_rate, self.sample_rate, lfo_shape);
+            // Each LFO's settings, and its shared copy's output (used while its
+            // Retrigger is off).
+            let lfos: [LfoSettings; 2] = std::array::from_fn(|i| {
+                let params = self.params.lfos()[i];
+                let shape = params.shape.smoothed.next();
+                let shared = self.free_lfos[i].next(lfo_rates[i], self.sample_rate, shape);
+                LfoSettings {
+                    rate: lfo_rates[i],
+                    shape,
+                    fade_ms: params.fade.value(),
+                    shared: (!params.retrigger.value()).then_some(shared),
+                }
+            });
             // Unison off means one copy, the plain sound.
             let unison_voices = if self.params.unison_on.value() {
                 self.params.unison_voices.value() as usize
@@ -994,10 +1042,7 @@ impl Plugin for Johnwave {
                 unison_voices,
                 unison_detune_ct: self.params.unison_detune.smoothed.next(),
                 unison_pan: unison::pans(unison_voices, self.params.unison_width.smoothed.next()),
-                lfo_rate,
-                lfo_shape,
-                lfo_fade_ms: self.params.lfo_fade.value(),
-                shared_lfo: shared_lfo_on.then_some(shared),
+                lfos,
                 pitch_st: pitch_offset_st(
                     self.bend.next(),
                     self.params.bend_range.value() as f32,
@@ -1138,6 +1183,27 @@ mod tests {
             }
         }
         assert!(!ids.iter().any(|id| OLD_MOD_KNOBS.iter().any(|k| k.0 == id)));
+    }
+
+    #[test]
+    fn lfo_ids_are_unchanged_by_lfo2() {
+        // LFO 1's settings moved into a nested `LfoParams`. Its ids must be the ones
+        // patches were saved with, or old patches would lose their LFO settings.
+        let params = SynthParams::default();
+        let ids: Vec<String> = params.param_map().into_iter().map(|(id, _, _)| id).collect();
+        for name in ["rate", "shape", "retrig", "sync", "div", "fade"] {
+            assert!(ids.contains(&format!("lfo_{name}")), "lfo_{name}");
+            assert!(ids.contains(&format!("lfo2_{name}")), "lfo2_{name}");
+        }
+    }
+
+    #[test]
+    fn saved_lfo_slots_still_mean_lfo1() {
+        // A slot saved before LFO 2 says "lfo": that's still LFO 1.
+        let ids = SlotSource::ids().unwrap();
+        let lfo = SlotSource::from_index(ids.iter().position(|&id| id == "lfo").unwrap());
+        assert_eq!(lfo.source(), Some(modulation::ModSource::Lfo));
+        assert_eq!(enum_id(SlotSource::Lfo2), "lfo2");
     }
 
     #[test]

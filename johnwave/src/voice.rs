@@ -59,6 +59,19 @@ fn pitch_to_freq(pitch: f32) -> f32 {
     440.0 * ((pitch - 69.0) / 12.0).exp2()
 }
 
+/// One LFO's settings for the current sample.
+#[derive(Clone, Copy)]
+pub struct LfoSettings {
+    pub rate: f32,
+    /// 0 = sine, ⅓ = triangle, ⅔ = saw, 1 = square.
+    pub shape: f32,
+    /// Fade in ms: positive fades in, negative fades out, 0 is Off.
+    pub fade_ms: f32,
+    /// With Retrigger off: the shared LFO's output this sample, used by every voice so
+    /// they all move together. With retrigger on: `None`, and each voice runs its own.
+    pub shared: Option<LfoOut>,
+}
+
 /// Knob values for the current sample, shared by every voice.
 pub struct VoiceParams {
     pub morph: f32,
@@ -75,14 +88,8 @@ pub struct VoiceParams {
     pub unison_detune_ct: f32,
     /// Left/right gains of each copy (see `unison::pans`).
     pub unison_pan: [(f32, f32); MAX_COPIES],
-    pub lfo_rate: f32,
-    /// 0 = sine, ⅓ = triangle, ⅔ = saw, 1 = square.
-    pub lfo_shape: f32,
-    /// LFO Fade in ms: positive fades in, negative fades out, 0 is Off.
-    pub lfo_fade_ms: f32,
-    /// With LFO Retrigger off: the shared LFO's output this sample, used by every voice
-    /// so they all move together. With retrigger on: `None`, and each voice runs its own.
-    pub shared_lfo: Option<LfoOut>,
+    /// LFO 1 and LFO 2.
+    pub lfos: [LfoSettings; 2],
     /// Pitch shift for every voice in semitones (bend wheel + Coarse + Fine).
     pub pitch_st: f32,
     pub filter_type: FilterType,
@@ -153,7 +160,8 @@ pub struct Voice {
     crusher: [Crusher; 2],
     amp_env: Adsr,
     mod_env: Adsr,
-    lfo: Lfo,
+    /// This voice's own LFO 1 and LFO 2 (used while their Retrigger is on).
+    lfos: [Lfo; 2],
     /// Seconds since this note started, for the LFO Fade. Stops counting at the
     /// longest fade, since nothing changes after that.
     since_start_s: f32,
@@ -187,7 +195,7 @@ impl Default for Voice {
             crusher: Default::default(),
             amp_env: Adsr::default(),
             mod_env: Adsr::default(),
-            lfo: Lfo::default(),
+            lfos: Default::default(),
             since_start_s: 0.0,
             screen: ScreenWave::default(),
             osc1_freq: 440.0,
@@ -202,8 +210,8 @@ impl Voice {
         !self.amp_env.is_idle()
     }
 
-    /// Begin a note, sliding in if `glide` says so. The voice's own LFO restarts (used
-    /// when LFO Retrigger is on).
+    /// Begin a note, sliding in if `glide` says so. The voice's own LFOs restart (used
+    /// when their Retrigger is on).
     pub fn start(&mut self, note: u8, velocity: f32, age: u64, sample_rate: f32, glide: Option<Glide>) {
         // A silent voice starts with an empty filter and crusher. A voice that's still
         // sounding keeps their memory, so the takeover doesn't click.
@@ -234,8 +242,10 @@ impl Voice {
         self.mod_env.trigger();
         // Seeding from `age` (different for every note) gives each voice its own random
         // levels, so a chord's voices don't all jump to the same place.
-        self.lfo.seed(age);
-        self.lfo.reset();
+        // LFO 2 mixes in a constant, so its levels aren't the same as LFO 1's.
+        self.lfos[0].seed(age);
+        self.lfos[1].seed(age ^ 0x5bd1_e995_7f4a_7c15);
+        self.lfos.iter_mut().for_each(Lfo::reset);
         // The LFO Fade starts over with each note, even when RETRIG is off and the LFO
         // itself keeps running. A legato pitch change doesn't come through here, so it
         // carries on fading, like the envelopes do.
@@ -318,7 +328,7 @@ impl Voice {
         self.crusher.iter_mut().for_each(Crusher::reset);
         self.amp_env.reset();
         self.mod_env.reset();
-        self.lfo.reset();
+        self.lfos.iter_mut().for_each(Lfo::reset);
         self.since_start_s = 0.0;
         self.velocity.reset(0.0);
     }
@@ -329,19 +339,25 @@ impl Voice {
             return (0.0, 0.0);
         }
         // 1. This voice's modulation sources for this sample.
-        let own_lfo = self.lfo.next(p.lfo_rate, sample_rate, p.lfo_shape);
-        let lfo = p.shared_lfo.unwrap_or(own_lfo);
-        // The fade scales both LFO outputs (wave and random), so every route from them
-        // fades together.
-        let fade = crate::lfo::fade_gain(p.lfo_fade_ms, self.since_start_s);
+        // Each LFO: the shared one, or this voice's own. Its Fade scales both its outputs
+        // (wave and random), so every route from it fades together.
+        let mut lfo = [LfoOut::default(); 2];
+        for (i, settings) in p.lfos.iter().enumerate() {
+            let own = self.lfos[i].next(settings.rate, sample_rate, settings.shape);
+            let out = settings.shared.unwrap_or(own);
+            let fade = crate::lfo::fade_gain(settings.fade_ms, self.since_start_s);
+            lfo[i] = LfoOut { wave: out.wave * fade, random: out.random * fade };
+        }
         self.since_start_s =
             (self.since_start_s + 1.0 / sample_rate).min(crate::lfo::MAX_FADE_MS / 1000.0);
         let velocity = self.velocity.next();
         let sources = ModSources {
-            lfo: lfo.wave * fade,
+            lfo: lfo[0].wave,
+            lfo2: lfo[1].wave,
             mod_env: self.mod_env.next(&p.mod_env, sample_rate),
             velocity,
-            random: lfo.random * fade,
+            // RAND is LFO 1's sample & hold.
+            random: lfo[0].random,
         };
 
         self.sources = sources;
@@ -585,6 +601,13 @@ mod tests {
     use crate::modulation::{ModDest, ModSource};
 
     const SR: f32 = 48_000.0;
+    /// An LFO at 1 Hz, sine, no Fade, Retrigger on.
+    const LFO: LfoSettings = LfoSettings { rate: 1.0, shape: 0.0, fade_ms: 0.0, shared: None };
+
+    /// LFO 1 held at `out` (as if Retrigger were off), with this Fade. LFO 2 as `LFO`.
+    fn held_lfo1(out: LfoOut, fade_ms: f32) -> [LfoSettings; 2] {
+        [LfoSettings { shared: Some(out), fade_ms, ..LFO }, LFO]
+    }
     const PARAMS: VoiceParams = VoiceParams {
         morph: 0.5,
         // Osc 2 off, with its knobs where you'd find them on first switching it on.
@@ -596,10 +619,7 @@ mod tests {
         unison_voices: 1,
         unison_detune_ct: 25.0,
         unison_pan: [(1.0, 1.0); MAX_COPIES],
-        lfo_rate: 1.0,
-        lfo_shape: 0.0,
-        lfo_fade_ms: 0.0,
-        shared_lfo: None,
+        lfos: [LFO; 2],
         pitch_st: 0.0,
         filter_type: FilterType::LowPass,
         filter_slope: FilterSlope::Db12,
@@ -680,7 +700,7 @@ mod tests {
             VoiceParams {
                 morph: 1.0,
                 cutoff_hz: 300.0,
-                shared_lfo: Some(LfoOut { wave: 1.0, random: 0.0 }),
+                lfos: held_lfo1(LfoOut { wave: 1.0, random: 0.0 }, 0.0),
                 routes,
                 ..PARAMS
             }
@@ -729,7 +749,7 @@ mod tests {
                 filter2_amount: 1.0,
                 filter2_type: FilterType::LowPass,
                 cutoff2_hz: 300.0,
-                shared_lfo: Some(LfoOut { wave: 1.0, random: 0.0 }),
+                lfos: held_lfo1(LfoOut { wave: 1.0, random: 0.0 }, 0.0),
                 routes,
                 ..PARAMS
             }
@@ -1076,11 +1096,11 @@ mod tests {
     #[test]
     fn detune_routes_add_to_the_knob() {
         // The shared LFO held at +1, so the route pushes the same amount from the start.
-        let held = Some(LfoOut { wave: 1.0, random: 0.0 });
-        let knob = render_stereo(&VoiceParams { shared_lfo: held, ..unison(3, 40.0, 0.5) }, 0.1);
+        let held = held_lfo1(LfoOut { wave: 1.0, random: 0.0 }, 0.0);
+        let knob = render_stereo(&VoiceParams { lfos: held, ..unison(3, 40.0, 0.5) }, 0.1);
         let mut routes = Routes::EMPTY;
         routes.add(ModSource::Lfo, ModDest::UnisonDetune, 30.0);
-        let routed = VoiceParams { shared_lfo: held, routes, ..unison(3, 10.0, 0.5) };
+        let routed = VoiceParams { lfos: held, routes, ..unison(3, 10.0, 0.5) };
         let routed = render_stereo(&routed, 0.1);
         for (a, b) in knob.0.iter().zip(&routed.0) {
             assert!((a - b).abs() < 1e-4, "{a} vs {b}");
@@ -1166,8 +1186,7 @@ mod tests {
     /// The LFO and Random source levels a voice sees at each of `times_s` after its
     /// note starts, with the shared LFO held at +1 (wave and random) and this Fade.
     fn faded_lfo(fade_ms: f32, times_s: &[f32]) -> Vec<(f32, f32)> {
-        let held = Some(LfoOut { wave: 1.0, random: 1.0 });
-        let p = VoiceParams { shared_lfo: held, lfo_fade_ms: fade_ms, ..PARAMS };
+        let p = VoiceParams { lfos: held_lfo1(LfoOut { wave: 1.0, random: 1.0 }, fade_ms), ..PARAMS };
         let mut v = Voice::default();
         v.start(60, 1.0, 1, SR, None);
         let mut done = 0;
@@ -1212,8 +1231,7 @@ mod tests {
 
     #[test]
     fn lfo_fade_restarts_with_each_note() {
-        let held = Some(LfoOut { wave: 1.0, random: 1.0 });
-        let p = VoiceParams { shared_lfo: held, lfo_fade_ms: 1_000.0, ..PARAMS };
+        let p = VoiceParams { lfos: held_lfo1(LfoOut { wave: 1.0, random: 1.0 }, 1_000.0), ..PARAMS };
         let mut v = Voice::default();
         v.start(60, 1.0, 1, SR, None);
         for _ in 0..(2.0 * SR) as usize {
@@ -1224,5 +1242,36 @@ mod tests {
         v.start(64, 1.0, 2, SR, None);
         v.next(&p, SR);
         assert!(v.sources.lfo < 0.01, "lfo {}", v.sources.lfo);
+    }
+
+    #[test]
+    fn lfo2_moves_the_cutoff() {
+        // As `lfo_moves_the_cutoff_both_ways`, but from LFO 2, with LFO 1 left alone.
+        let with = |octaves: f32| {
+            let mut routes = Routes::EMPTY;
+            routes.add(ModSource::Lfo2, ModDest::Cutoff, octaves);
+            let held = LfoSettings { shared: Some(LfoOut { wave: 1.0, random: 0.0 }), ..LFO };
+            VoiceParams { morph: 1.0, cutoff_hz: 300.0, lfos: [LFO, held], routes, ..PARAMS }
+        };
+        let opened = brightness(&with(4.0));
+        let plain = brightness(&with(0.0));
+        assert!(opened > plain * 2.0, "opened {opened} vs plain {plain}");
+    }
+
+    #[test]
+    fn each_lfo_has_its_own_fade_and_rand_stays_lfo1s() {
+        // Both held at +1, but LFO 2's random at −1. LFO 1 has no Fade, LFO 2 fades in
+        // over a second.
+        let lfo1 = LfoSettings { shared: Some(LfoOut { wave: 1.0, random: 1.0 }), ..LFO };
+        let lfo2 = LfoSettings { shared: Some(LfoOut { wave: 1.0, random: -1.0 }), fade_ms: 1_000.0, ..LFO };
+        let p = VoiceParams { lfos: [lfo1, lfo2], ..PARAMS };
+        let mut v = Voice::default();
+        v.start(60, 1.0, 1, SR, None);
+        for _ in 0..(0.5 * SR) as usize {
+            v.next(&p, SR);
+        }
+        assert_eq!(v.sources.lfo, 1.0);
+        assert!((v.sources.lfo2 - 0.5).abs() < 0.01, "lfo2 {}", v.sources.lfo2);
+        assert_eq!(v.sources.random, 1.0);
     }
 }
