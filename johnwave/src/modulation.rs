@@ -18,6 +18,7 @@
 //! - Drive (filter drive): drive units (1.0 = the whole 0–100% range)
 //! - Cutoff 2, Res 2, Drive 2 (Filter 2): the same units as Filter 1's
 //! - Pitch (both oscillators), Osc 2 Pitch (osc 2 only): semitones
+//! - Fine (both oscillators): cents
 //! - Detune (unison spread): cents
 //! - Bits (crusher bit depth): bits
 //! - Steps (crusher stairs per cycle): octaves (+1 doubles the steps, −1 halves them)
@@ -74,6 +75,7 @@ pub enum ModDest {
     Resonance2,
     Drive2,
     Pitch,
+    Fine,
     CrushBits,
     CrushSteps,
     CrushMix,
@@ -96,6 +98,8 @@ impl ModDest {
             ModDest::Resonance2 => 1.0,
             ModDest::Drive2 => 1.0,
             ModDest::Pitch => 24.0,
+            // The Fine knob's reach in each direction.
+            ModDest::Fine => 100.0,
             ModDest::CrushBits => crate::crush::MAX_BITS - crate::crush::MIN_BITS,
             // From the top (256) to the bottom (2) is 7 halvings.
             ModDest::CrushSteps => (crate::crush::MAX_STEPS / crate::crush::MIN_STEPS).log2(),
@@ -120,7 +124,7 @@ impl ModDest {
             ModDest::Cutoff | ModDest::Cutoff2 | ModDest::CrushSteps => format!("{value:+.1} oct"),
             ModDest::Pitch | ModDest::Osc2Pitch => format!("{value:+.1} st"),
             ModDest::CrushBits => format!("{value:+.1} bits"),
-            ModDest::UnisonDetune => format!("{value:+.0} ct"),
+            ModDest::UnisonDetune | ModDest::Fine => format!("{value:+.0} ct"),
         }
     }
 }
@@ -224,6 +228,8 @@ pub enum SlotDest {
     #[id = "drive2"]
     #[name = "Drive 2"]
     Drive2,
+    #[id = "fine"]
+    Fine,
 }
 
 impl SlotDest {
@@ -242,6 +248,7 @@ impl SlotDest {
             ModDest::Resonance2 => SlotDest::Resonance2,
             ModDest::Drive2 => SlotDest::Drive2,
             ModDest::Pitch => SlotDest::Pitch,
+            ModDest::Fine => SlotDest::Fine,
             ModDest::CrushBits => SlotDest::CrushBits,
             ModDest::CrushSteps => SlotDest::CrushSteps,
             ModDest::CrushMix => SlotDest::CrushMix,
@@ -272,6 +279,7 @@ impl SlotDest {
             SlotDest::Cutoff2 => Some(ModDest::Cutoff2),
             SlotDest::Resonance2 => Some(ModDest::Resonance2),
             SlotDest::Drive2 => Some(ModDest::Drive2),
+            SlotDest::Fine => Some(ModDest::Fine),
         }
     }
 
@@ -409,6 +417,7 @@ pub struct ModOffsets {
     pub resonance2: f32,
     pub drive2: f32,
     pub pitch_st: f32,
+    pub fine_ct: f32,
     pub crush_bits: f32,
     pub crush_steps_oct: f32,
     pub crush_mix: f32,
@@ -429,6 +438,7 @@ impl ModOffsets {
             ModDest::Resonance2 => self.resonance2 += value,
             ModDest::Drive2 => self.drive2 += value,
             ModDest::Pitch => self.pitch_st += value,
+            ModDest::Fine => self.fine_ct += value,
             ModDest::CrushBits => self.crush_bits += value,
             ModDest::CrushSteps => self.crush_steps_oct += value,
             ModDest::CrushMix => self.crush_mix += value,
@@ -608,6 +618,7 @@ mod tests {
         assert_eq!(ModDest::Osc2Pitch.format_amount(-1.0), "-36.0 st");
         assert_eq!(ModDest::OscMix.format_amount(0.25), "+25%");
         assert_eq!(ModDest::UnisonDetune.format_amount(0.5), "+50 ct");
+        assert_eq!(ModDest::Fine.format_amount(-0.25), "-25 ct");
     }
 
     #[test]
@@ -622,6 +633,15 @@ mod tests {
         assert_eq!((off.cutoff_oct, off.resonance, off.drive), (0.0, 0.0, 0.0));
         assert_eq!(ModDest::Cutoff2.format_amount(0.5), "+3.0 oct");
         assert_eq!(ModDest::Resonance2.format_amount(-0.5), "-50%");
+    }
+
+    #[test]
+    fn fine_has_its_own_offset_in_cents() {
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::ModEnv, ModDest::Fine, 50.0);
+        let off = apply(&routes, &SOURCES);
+        assert_eq!(off.fine_ct, 40.0); // 0.8 × 50 ct
+        assert_eq!(off.pitch_st, 0.0);
     }
 
     #[test]

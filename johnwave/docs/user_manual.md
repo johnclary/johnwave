@@ -149,7 +149,7 @@ fills in these slots for you.
 | Param  | Range                                                                                                                      | Default | What it does                                                                                                                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Source | Off, LFO 1, LFO 2, Mod Env, Velocity, Random                                                                               | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                              |
-| Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2 | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, and Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs. |
+| Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2, Fine | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs, and Fine is osc 1's Fine knob (it moves both oscillators). |
 | Amount | −100 to +100%                                                                                                              | 0       | How far, shown in the destination's unit (like `+2.0 oct` or `−8.0 bits`). Negative flips the direction.                                                                                                                           |
 
 Hover over or drag any control to see its exact value in the readout at the top right.
@@ -399,6 +399,7 @@ Destinations, and what a slot's amount at 100% means for each:
 | Res 2, Drive 2 | Res and Drive ranges | the whole 0–100%                                         |
 | Pitch          | semitones            | 24 st (both oscillators)                                 |
 | Pitch 2        | semitones            | 36 st (osc 2 only)                                       |
+| Fine           | cents                | 100 ct (both oscillators)                                |
 | Detune         | cents                | 100 ct (the whole Detune range)                          |
 | Bits           | bits                 | 15 bits (the whole 1–16)                                 |
 | Steps          | octaves              | 7 oct (+1 oct doubles the steps, −7 takes 256 down to 2) |

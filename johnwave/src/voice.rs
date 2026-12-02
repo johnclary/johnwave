@@ -369,7 +369,8 @@ impl Voice {
         // 3. Knob value + offset. Pitch and cutoff work in semitones and octaves, then
         // turn into a frequency multiplier: +12 st or +1 oct doubles, −1 oct halves.
         // The oscillator clamps morph to 0..=1 and the filter clamps resonance.
-        let freq = self.freq * ((p.pitch_st + off.pitch_st) / 12.0).exp2();
+        // Fine routes are in cents: 100 cents make a semitone.
+        let freq = self.freq * ((p.pitch_st + off.pitch_st + off.fine_ct / 100.0) / 12.0).exp2();
         let morph = (p.morph + off.morph).clamp(0.0, 1.0);
 
         // Osc 2 is tuned relative to osc 1, so bend, Coarse, Fine and Pitch routes move

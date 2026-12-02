@@ -255,7 +255,12 @@ impl JohnwaveEditor {
                             ModDest::Pitch,
                             |offset| p.coarse.modulated_normalized_value() + offset / 48.0,
                         )));
-                        ui.add(Knob::new(&p.fine, &setter, "Fine").bipolar());
+                        // Fine routes are in cents. Its range is 200 cents (−100..+100).
+                        ui.add(Knob::new(&p.fine, &setter, "Fine").bipolar().mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::Fine,
+                            |offset| p.fine.modulated_normalized_value() + offset / 200.0,
+                        )));
                         // DUAL switches Osc 2 on. It ends osc 1's row, so both rows' knobs
                         // line up.
                         row_toggle(ui, "DUAL", &p.osc2_on, &setter);
