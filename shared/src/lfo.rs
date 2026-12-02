@@ -189,6 +189,18 @@ fn wrap(x: f32) -> f32 {
     x - x.floor()
 }
 
+/// Show the LFO Shape knob as a percentage, naming the pure shapes at 0/33/67/100%.
+pub fn shape_name(value: f32) -> String {
+    let percent = (value * 100.0).round();
+    match percent as i32 {
+        0 => "Sine".to_string(),
+        33 => "Triangle".to_string(),
+        67 => "Saw".to_string(),
+        100 => "Square".to_string(),
+        _ => format!("{percent:.0}%"),
+    }
+}
+
 /// Length of a bar in quarter notes: 4 in 4/4, 3 in 3/4, 3.5 in 7/8... 4 when the DAW
 /// doesn't say.
 pub fn bar_beats(transport: &Transport) -> f64 {

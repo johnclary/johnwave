@@ -299,7 +299,7 @@ impl LfoParams {
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
             shape: FloatParam::new(format!("LFO {number} Shape"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
-                .with_value_to_string(Arc::new(shape_name))
+                .with_value_to_string(Arc::new(lfo::shape_name))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
             retrigger: BoolParam::new(format!("LFO {number} Retrigger"), true),
             sync: BoolParam::new(format!("LFO {number} Sync"), false),
@@ -615,18 +615,6 @@ impl Default for SynthParams {
             filter_tab: Arc::new(AtomicU8::new(editor::FILTER_TAB_1)),
             lfo_tab: Arc::new(AtomicU8::new(editor::LFO_TAB_1)),
         }
-    }
-}
-
-/// Show the LFO Shape knob as a percentage, naming the pure shapes at 0/33/67/100%.
-fn shape_name(value: f32) -> String {
-    let percent = (value * 100.0).round();
-    match percent as i32 {
-        0 => "Sine".to_string(),
-        33 => "Triangle".to_string(),
-        67 => "Saw".to_string(),
-        100 => "Square".to_string(),
-        _ => format!("{percent:.0}%"),
     }
 }
 
