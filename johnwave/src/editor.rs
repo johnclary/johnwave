@@ -385,7 +385,7 @@ impl JohnwaveEditor {
                     mod_chips(ui, &p.mod_slots);
 
                     ui.add_space(mod_env_gap);
-                    sub_label(ui, "Mod Envelope");
+                    titled_divider(ui, "Mod Envelope", |_| {});
                     knob_row(ui, |ui| {
                         ui.add(Knob::new(&p.mod_env_attack, &setter, "A"));
                         ui.add(Knob::new(&p.mod_env_decay, &setter, "D"));
@@ -393,16 +393,16 @@ impl JohnwaveEditor {
                         ui.add(Knob::new(&p.mod_env_release, &setter, "R"));
                     });
 
-                    ui.add_space(4.0 + above_line);
-                    ui.separator();
-                    ui.add_space(below_line);
-
-                    // LFO 1 and LFO 2 share this spot: the tabs (where a label would be)
-                    // pick whose controls show. A hidden tab's dot means that LFO is routed
+                    // LFO 1 and LFO 2 share this section: the tabs above the knobs pick
+                    // whose controls show. A hidden tab's dot means that LFO is routed
                     // somewhere.
-                    ui.add_space(6.0);
+                    ui.add_space(4.0 + above_line);
+                    titled_divider(ui, "LFO", |_| {});
                     let marks = [is_routed(&p.mod_slots, ModSource::Lfo), is_routed(&p.mod_slots, ModSource::Lfo2)];
                     ui.horizontal(|ui| lfo_tabs(ui, &p.lfo_tab, marks));
+                    // The tabs sit up near the line, with the spare room under them, so
+                    // they read as part of the title rather than the knobs.
+                    ui.add_space(4.0 + below_line);
                     let lfo = if p.lfo_tab.load(Ordering::Relaxed) == LFO_TAB_2 { &p.lfo2 } else { &p.lfo };
 
                     // Only one of Rate / Sync Rate is in charge, so grey out the other.
@@ -921,9 +921,10 @@ fn filter_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2], filter2_
     );
 }
 
-/// The Modulation panel's `LFO 1  LFO 2` tabs. `marks` says which LFOs are routed.
+/// The LFO section's `LFO 1  LFO 2` tabs, chip-sized. `marks` says which LFOs are
+/// routed.
 fn lfo_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2]) {
-    crate::widgets::tabs(
+    crate::widgets::chip_tabs(
         ui,
         setting,
         &[

@@ -104,6 +104,52 @@ pub fn panel_with<R>(
     inner.inner
 }
 
+/// Space above a `titled_divider`.
+const DIVIDER_SPACE: f32 = 4.0;
+
+/// A line across a `panel` with `title` in a gap in its middle, like the panel's own
+/// title in its outline, splitting the panel into sections. `extra` adds controls
+/// after the title, in the same gap (like the section's tabs). The line runs out
+/// through the panel's side padding to meet the outline, in its colour and thickness.
+/// Call it straight inside a `panel`'s contents.
+pub fn titled_divider(ui: &mut egui::Ui, title: &str, extra: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(DIVIDER_SPACE);
+    let panel = ui.max_rect();
+    // Centring the title needs its width (with the controls) before it's drawn, so this
+    // uses last frame's, and asks for another frame if it changed. (Only the very first
+    // frame starts off-centre.)
+    let id = ui.scope_id().with(("titled_divider", title));
+    let last_width: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    let left = panel.center().x - last_width.unwrap_or(0.0) / 2.0;
+    let height = ui.spacing().interact_size.y;
+    let space = egui::Rect::from_min_max(
+        egui::pos2(left, ui.cursor().top()),
+        egui::pos2(panel.right(), ui.cursor().top() + height),
+    );
+    let builder = egui::UiBuilder::new().max_rect(space).layout(egui::Layout::left_to_right(egui::Align::Center));
+    let row = ui
+        .scope_builder(builder, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(egui::RichText::new(title.to_uppercase()).size(PANEL_TITLE_SIZE - 1.0).color(PANEL_GRAY));
+            extra(ui);
+        })
+        .response
+        .rect;
+    if last_width.is_none_or(|w| (w - row.width()).abs() > 0.5) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, row.width()));
+        ui.ctx().request_repaint();
+    }
+
+    // The outline runs along the middle of its line, half its width in from the
+    // panel's edge (see `outline_with_gap`). The line stops short of the title as the
+    // outline does.
+    let reach = PANEL_PADDING_X - PANEL_STROKE / 2.0;
+    let stroke = egui::Stroke::new(PANEL_STROKE, PANEL_GRAY);
+    let y = row.center().y;
+    ui.painter().hline((panel.left() - reach)..=(row.left() - PANEL_TITLE_PADDING), y, stroke);
+    ui.painter().hline((row.right() + PANEL_TITLE_PADDING)..=(panel.right() + reach), y, stroke);
+}
+
 /// The points of a rounded rectangle's outline, going clockwise from `gap_right` on the
 /// top edge all the way round to `gap_left`, so the top edge has a gap between them.
 pub fn outline_with_gap(rect: egui::Rect, radius: f32, gap_left: f32, gap_right: f32) -> Vec<egui::Pos2> {
@@ -287,14 +333,30 @@ pub const TAB_TEXT_SIZE: f32 = 10.0;
 /// choice is window state in `setting`, not a parameter: it isn't automated or undone.
 /// Tabs stay live in mod mode, so the controls behind every tab can be made targets.
 pub fn tabs(ui: &mut egui::Ui, setting: &AtomicU8, tabs: &[Tab]) {
+    tab_row(ui, setting, tabs, true);
+}
+
+/// `tabs`, but each the size of a toggle chip (like DUAL or ON), for tabs that sit in
+/// a row of their own rather than squeezed in beside other controls.
+pub fn chip_tabs(ui: &mut egui::Ui, setting: &AtomicU8, tabs: &[Tab]) {
+    tab_row(ui, setting, tabs, false);
+}
+
+/// `tabs` (`small`) or `chip_tabs`.
+fn tab_row(ui: &mut egui::Ui, setting: &AtomicU8, tabs: &[Tab], small: bool) {
     let current = setting.load(Ordering::Relaxed);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
+        if small {
+            ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
+        }
         accent_selection(ui);
         for tab in tabs {
             let on = current == tab.value;
-            let mut text = egui::RichText::new(tab.label).size(TAB_TEXT_SIZE);
+            let mut text = egui::RichText::new(tab.label);
+            if small {
+                text = text.size(TAB_TEXT_SIZE);
+            }
             if tab.off && !on {
                 text = text.color(MUTED_TEXT);
             }
