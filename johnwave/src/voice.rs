@@ -434,7 +434,9 @@ impl Voice {
         let resonance2 = p.resonance2 + off.resonance2;
         let drive2 = p.filter2_drive + off.drive2;
 
-        let amp = self.amp_env.next(&p.amp_env, sample_rate);
+        // The amp envelope's routes: times in octaves, sustain in level units.
+        let amp_env = p.amp_env.modulated(off.amp_attack_oct, off.amp_decay_oct, off.amp_sustain, off.amp_release_oct);
+        let amp = self.amp_env.next(&amp_env, sample_rate);
         self.screen = ScreenWave {
             morph,
             level: amp * velocity,

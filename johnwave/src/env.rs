@@ -15,12 +15,33 @@ const TIME_CONSTANTS: f32 = 4.6;
 /// Below this the envelope is treated as silent (about −100 dB).
 const SILENCE: f32 = 1e-5;
 
-#[derive(Clone, Copy)]
+/// The longest each amp envelope stage can be, in seconds (the knobs' top ends).
+/// Modulation can't push a time past these.
+pub const MAX_ATTACK_S: f32 = 5.0;
+pub const MAX_DECAY_S: f32 = 5.0;
+pub const MAX_RELEASE_S: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdsrSettings {
     pub attack_s: f32,
     pub decay_s: f32,
     pub sustain: f32,
     pub release_s: f32,
+}
+
+impl AdsrSettings {
+    /// These settings moved by the amp envelope's mod routes. The times move in
+    /// octaves (+1 doubles the time, −1 halves it) and stay within 1 ms and the knob's
+    /// top end. Sustain moves in level units and stays within 0..1.
+    pub fn modulated(self, attack_oct: f32, decay_oct: f32, sustain: f32, release_oct: f32) -> Self {
+        let time = |s: f32, oct: f32, max: f32| (s * oct.exp2()).clamp(MIN_TIME_S, max);
+        Self {
+            attack_s: time(self.attack_s, attack_oct, MAX_ATTACK_S),
+            decay_s: time(self.decay_s, decay_oct, MAX_DECAY_S),
+            sustain: (self.sustain + sustain).clamp(0.0, 1.0),
+            release_s: time(self.release_s, release_oct, MAX_RELEASE_S),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -124,6 +145,24 @@ mod tests {
     fn idle_is_silent() {
         let mut env = Adsr::default();
         assert!(run(&mut env, 0.1).iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn modulation_scales_times_by_octaves_and_stays_in_range() {
+        assert_eq!(SETTINGS.modulated(0.0, 0.0, 0.0, 0.0), SETTINGS);
+        let m = SETTINGS.modulated(1.0, -1.0, 0.25, 2.0);
+        assert!((m.attack_s - 0.02).abs() < 1e-6); // doubled
+        assert!((m.decay_s - 0.05).abs() < 1e-6); // halved
+        assert!((m.sustain - 0.75).abs() < 1e-6);
+        assert!((m.release_s - 0.8).abs() < 1e-6); // two doublings
+        // Pushed far past either end, everything stops at the limits.
+        let low = SETTINGS.modulated(-20.0, -20.0, -2.0, -20.0);
+        assert_eq!((low.attack_s, low.decay_s, low.sustain, low.release_s), (MIN_TIME_S, MIN_TIME_S, 0.0, MIN_TIME_S));
+        let high = SETTINGS.modulated(20.0, 20.0, 2.0, 20.0);
+        assert_eq!(
+            (high.attack_s, high.decay_s, high.sustain, high.release_s),
+            (MAX_ATTACK_S, MAX_DECAY_S, 1.0, MAX_RELEASE_S)
+        );
     }
 
     #[test]

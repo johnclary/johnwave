@@ -569,13 +569,13 @@ impl Default for SynthParams {
             .with_string_to_value(formatters::s2v_f32_percentage()),
             mod_env_release: time_param("Mod Env Release", 500.0, 10_000.0),
 
-            attack: time_param("Attack", 5.0, 5_000.0),
-            decay: time_param("Decay", 300.0, 5_000.0),
+            attack: time_param("Attack", 5.0, env::MAX_ATTACK_S * 1000.0),
+            decay: time_param("Decay", 300.0, env::MAX_DECAY_S * 1000.0),
             sustain: FloatParam::new("Sustain", 0.7, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_unit("%")
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
-            release: time_param("Release", 200.0, 10_000.0),
+            release: time_param("Release", 200.0, env::MAX_RELEASE_S * 1000.0),
 
             gain: FloatParam::new(
                 "Gain",

@@ -376,10 +376,28 @@ impl JohnwaveEditor {
             column(ui, MIDDLE_COLUMN_WIDTH, |ui| {
                 panel(ui, "Amp Envelope", |ui| {
                     knob_row(ui, |ui| {
-                        ui.add(Knob::new(&p.attack, &setter, "A"));
-                        ui.add(Knob::new(&p.decay, &setter, "D"));
-                        ui.add(Knob::new(&p.sustain, &setter, "S"));
-                        ui.add(Knob::new(&p.release, &setter, "R"));
+                        // Time routes are in octaves, like Cutoff: each one doubles (or
+                        // halves) the time.
+                        for (param, label, dest) in [
+                            (&p.attack, "A", ModDest::AmpAttack),
+                            (&p.decay, "D", ModDest::AmpDecay),
+                        ] {
+                            ui.add(Knob::new(param, &setter, label).mod_target(mod_target(armed, &p.mod_slots,
+                                &routes,
+                                dest,
+                                |offset| param.preview_normalized(param.modulated_plain_value() * offset.exp2()),
+                            )));
+                        }
+                        ui.add(Knob::new(&p.sustain, &setter, "S").mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::AmpSustain,
+                            |offset| p.sustain.modulated_normalized_value() + offset,
+                        )));
+                        ui.add(Knob::new(&p.release, &setter, "R").mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::AmpRelease,
+                            |offset| p.release.preview_normalized(p.release.modulated_plain_value() * offset.exp2()),
+                        )));
                     });
                 });
 

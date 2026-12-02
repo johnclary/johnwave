@@ -19,6 +19,8 @@
 //! - Cutoff 2, Res 2, Drive 2 (Filter 2): the same units as Filter 1's
 //! - Pitch (both oscillators), Osc 2 Pitch (osc 2 only): semitones
 //! - Fine (both oscillators): cents
+//! - Amp Attack, Amp Decay, Amp Release: octaves (+1 doubles the time, −1 halves it)
+//! - Amp Sustain: level units (1.0 = the whole 0–100% range)
 //! - Detune (unison spread): cents
 //! - Bits (crusher bit depth): bits
 //! - Steps (crusher stairs per cycle): octaves (+1 doubles the steps, −1 halves them)
@@ -76,6 +78,10 @@ pub enum ModDest {
     Drive2,
     Pitch,
     Fine,
+    AmpAttack,
+    AmpDecay,
+    AmpSustain,
+    AmpRelease,
     CrushBits,
     CrushSteps,
     CrushMix,
@@ -100,6 +106,9 @@ impl ModDest {
             ModDest::Pitch => 24.0,
             // The Fine knob's reach in each direction.
             ModDest::Fine => 100.0,
+            // 6 doublings: 5 ms can stretch to about a third of a second.
+            ModDest::AmpAttack | ModDest::AmpDecay | ModDest::AmpRelease => 6.0,
+            ModDest::AmpSustain => 1.0,
             ModDest::CrushBits => crate::crush::MAX_BITS - crate::crush::MIN_BITS,
             // From the top (256) to the bottom (2) is 7 halvings.
             ModDest::CrushSteps => (crate::crush::MAX_STEPS / crate::crush::MIN_STEPS).log2(),
@@ -118,10 +127,16 @@ impl ModDest {
             | ModDest::Drive
             | ModDest::Resonance2
             | ModDest::Drive2
-            | ModDest::CrushMix => {
+            | ModDest::CrushMix
+            | ModDest::AmpSustain => {
                 format!("{:+.0}%", value * 100.0)
             }
-            ModDest::Cutoff | ModDest::Cutoff2 | ModDest::CrushSteps => format!("{value:+.1} oct"),
+            ModDest::Cutoff
+            | ModDest::Cutoff2
+            | ModDest::CrushSteps
+            | ModDest::AmpAttack
+            | ModDest::AmpDecay
+            | ModDest::AmpRelease => format!("{value:+.1} oct"),
             ModDest::Pitch | ModDest::Osc2Pitch => format!("{value:+.1} st"),
             ModDest::CrushBits => format!("{value:+.1} bits"),
             ModDest::UnisonDetune | ModDest::Fine => format!("{value:+.0} ct"),
@@ -230,6 +245,18 @@ pub enum SlotDest {
     Drive2,
     #[id = "fine"]
     Fine,
+    #[id = "amp_att"]
+    #[name = "Amp Attack"]
+    AmpAttack,
+    #[id = "amp_dec"]
+    #[name = "Amp Decay"]
+    AmpDecay,
+    #[id = "amp_sus"]
+    #[name = "Amp Sustain"]
+    AmpSustain,
+    #[id = "amp_rel"]
+    #[name = "Amp Release"]
+    AmpRelease,
 }
 
 impl SlotDest {
@@ -249,6 +276,10 @@ impl SlotDest {
             ModDest::Drive2 => SlotDest::Drive2,
             ModDest::Pitch => SlotDest::Pitch,
             ModDest::Fine => SlotDest::Fine,
+            ModDest::AmpAttack => SlotDest::AmpAttack,
+            ModDest::AmpDecay => SlotDest::AmpDecay,
+            ModDest::AmpSustain => SlotDest::AmpSustain,
+            ModDest::AmpRelease => SlotDest::AmpRelease,
             ModDest::CrushBits => SlotDest::CrushBits,
             ModDest::CrushSteps => SlotDest::CrushSteps,
             ModDest::CrushMix => SlotDest::CrushMix,
@@ -280,6 +311,10 @@ impl SlotDest {
             SlotDest::Resonance2 => Some(ModDest::Resonance2),
             SlotDest::Drive2 => Some(ModDest::Drive2),
             SlotDest::Fine => Some(ModDest::Fine),
+            SlotDest::AmpAttack => Some(ModDest::AmpAttack),
+            SlotDest::AmpDecay => Some(ModDest::AmpDecay),
+            SlotDest::AmpSustain => Some(ModDest::AmpSustain),
+            SlotDest::AmpRelease => Some(ModDest::AmpRelease),
         }
     }
 
@@ -418,6 +453,10 @@ pub struct ModOffsets {
     pub drive2: f32,
     pub pitch_st: f32,
     pub fine_ct: f32,
+    pub amp_attack_oct: f32,
+    pub amp_decay_oct: f32,
+    pub amp_sustain: f32,
+    pub amp_release_oct: f32,
     pub crush_bits: f32,
     pub crush_steps_oct: f32,
     pub crush_mix: f32,
@@ -439,6 +478,10 @@ impl ModOffsets {
             ModDest::Drive2 => self.drive2 += value,
             ModDest::Pitch => self.pitch_st += value,
             ModDest::Fine => self.fine_ct += value,
+            ModDest::AmpAttack => self.amp_attack_oct += value,
+            ModDest::AmpDecay => self.amp_decay_oct += value,
+            ModDest::AmpSustain => self.amp_sustain += value,
+            ModDest::AmpRelease => self.amp_release_oct += value,
             ModDest::CrushBits => self.crush_bits += value,
             ModDest::CrushSteps => self.crush_steps_oct += value,
             ModDest::CrushMix => self.crush_mix += value,
@@ -642,6 +685,22 @@ mod tests {
         let off = apply(&routes, &SOURCES);
         assert_eq!(off.fine_ct, 40.0); // 0.8 × 50 ct
         assert_eq!(off.pitch_st, 0.0);
+    }
+
+    #[test]
+    fn amp_envelope_destinations_have_their_own_offsets() {
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Velocity, ModDest::AmpAttack, -2.0);
+        routes.add(ModSource::Velocity, ModDest::AmpDecay, 1.0);
+        routes.add(ModSource::Velocity, ModDest::AmpSustain, 0.5);
+        routes.add(ModSource::Velocity, ModDest::AmpRelease, 3.0);
+        let off = apply(&routes, &SOURCES);
+        assert_eq!(
+            (off.amp_attack_oct, off.amp_decay_oct, off.amp_sustain, off.amp_release_oct),
+            (-2.0, 1.0, 0.5, 3.0)
+        );
+        assert_eq!(ModDest::AmpAttack.format_amount(0.5), "+3.0 oct");
+        assert_eq!(ModDest::AmpSustain.format_amount(-0.3), "-30%");
     }
 
     #[test]
