@@ -1,7 +1,7 @@
 # johnwave user manual
 
 A small polyphonic synth: two morphing oscillators with stereo unison, a pitch-tracking
-bitcrusher, two resonant multi-type filters, two envelopes, an LFO and a mod matrix to
+bitcrusher, two resonant multi-type filters, two envelopes, two LFOs and a mod matrix to
 route them.
 
 ## Parameters
@@ -10,10 +10,9 @@ Grouped as they appear in the window, top to bottom.
 
 ### Header
 
-| Param                  | Range       | Default  | What it does                                                                                                               |
-| ---------------------- | ----------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Voice Mode             | Poly / Mono | Poly     | Poly plays up to 8 notes at once. Mono plays one note, legato (see below).                                                 |
-| LFO / ENV / VEL / RAND | chips       | none lit | Click one to enter mod mode for that source, click it again to leave. See [Mod mode](#mod-mode). Not saved with the patch. |
+| Param      | Range       | Default | What it does                                                               |
+| ---------- | ----------- | ------- | -------------------------------------------------------------------------- |
+| Voice Mode | Poly / Mono | Poly    | Poly plays up to 8 notes at once. Mono plays one note, legato (see below). |
 
 ### Oscillator
 
@@ -65,13 +64,13 @@ See [Porta](#porta).
 | Type   | LP / HP / BP / NOTCH | LP      | Which part of the sound the filter keeps (see [The filter](#the-filter)).                                                                    |
 | Slope  | 12 / 24              | 12      | How steeply it cuts past the cutoff: 12 dB/octave (open) or 24 dB/octave (darker, rounder).                                                  |
 
-The **F1** and **F2** tabs at the end of the knob row switch the panel between Filter 1
-and Filter 2. The window remembers which one was showing. Filter 2 has the same Cutoff,
-Res, Drive, Type and Slope controls as Filter 1, plus:
+The **FILT 1** and **FILT 2** tabs at the end of the knob row switch the panel between
+Filter 1 and Filter 2. The window remembers which one was showing. Filter 2 has the same
+Cutoff, Res, Drive, Type and Slope controls as Filter 1, plus:
 
 | Param | Range    | Default | What it does                                                                                                |
 | ----- | -------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| ON    | on / off | off     | Switches Filter 2 into the sound. While it's off its controls grey out and the F2 tab's label dims.         |
+| ON    | on / off | off     | Switches Filter 2 into the sound. While it's off its controls grey out and the FILT 2 tab's label dims.     |
 | PAR   | on / off | off     | Off: Filter 1 feeds Filter 2 (serial). On: both filter the same sound side by side, mixed 50/50 (parallel). |
 
 Filter 2 starts as a high-pass at 20 Hz, so in serial switching it on changes nothing
@@ -88,6 +87,13 @@ until you raise its Cutoff. See [Two filters](#two-filters).
 | Gain        | −48 to 0 dB | −12 dB  | Overall output level.                                                                               |
 | Pan         | L100 – R100 | C       | Position between the left and right speakers. Type `C`, `L30`, `R100` or a number from −100 to 100. |
 
+### Modulation panel
+
+The panel opens with the **Source Select** chips: **LFO 1**, **LFO 2**, **ENV**, **VEL**
+and **RAND**. Click one to enter mod mode for that source, and click it again to leave. See
+[Mod mode](#mod-mode). Which one is lit isn't saved with the patch. Under the chips, lines
+across the panel mark off its Mod Envelope and LFO sections.
+
 ### Mod Envelope
 
 | Param       | Range       | Default | What it does                                                          |
@@ -101,6 +107,11 @@ What it moves is set in the [Mod Matrix](#mod-matrix).
 
 ### LFO
 
+There are two LFOs with the same controls. The **LFO 1** and **LFO 2** tabs above the
+knobs switch which one the section shows, and the window remembers which was showing. A
+tab that isn't showing gets a small dot in the mod colour while its LFO is routed
+somewhere. LFO 1 starts at 1 Hz and LFO 2 at 0.5 Hz; everything else starts the same.
+
 | Param     | Range                    | Default | What it does                                                                                                            |
 | --------- | ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Shape     | 0–100%                   | Sine    | The LFO's wave, morphing sine → triangle → saw → square like the oscillator.                                            |
@@ -110,7 +121,9 @@ What it moves is set in the [Mod Matrix](#mod-matrix).
 | SYNC      | on / off                 | off     | Follow the DAW's tempo instead of Rate.                                                                                 |
 | Sync rate | 4 bars – 1/32            | 1/4     | Cycle length when synced, including dotted and triplet values. Greyed out while SYNC is off.                            |
 
-What it moves is set in the [Mod Matrix](#mod-matrix).
+Each LFO has its own copy of every setting, so the two can run at different speeds, one
+synced and one free, or one retriggered per note and one shared. What they move is set
+in the [Mod Matrix](#mod-matrix).
 
 ### Crush
 
@@ -135,7 +148,7 @@ fills in these slots for you.
 
 | Param  | Range                                                                                                                      | Default | What it does                                                                                                                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source | Off, LFO, Mod Env, Velocity, Random                                                                                        | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                              |
+| Source | Off, LFO 1, LFO 2, Mod Env, Velocity, Random                                                                               | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                              |
 | Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2 | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, and Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs. |
 | Amount | −100 to +100%                                                                                                              | 0       | How far, shown in the destination's unit (like `+2.0 oct` or `−8.0 bits`). Negative flips the direction.                                                                                                                           |
 
@@ -184,7 +197,7 @@ Three things keep the morph sounding even:
 
 Moving from sine toward square adds harmonics: sine has none, triangle has faint odd
 harmonics, saw has all of them, and square has strong odd ones. In practice, Shape is a
-brightness control with character, and modulating it (with the LFO or Mod Envelope)
+brightness control with character, and modulating it (with an LFO or the Mod Envelope)
 gives movement much like a filter sweep, but from the source itself.
 
 ### Two oscillators
@@ -297,7 +310,7 @@ the range: +1 octave always doubles the cutoff.
 ### Two filters
 
 Filter 2 is a second copy of the same filter, with its own Cutoff, Res, Drive, Type and
-Slope. It's off by default; switch it on with **ON** on the F2 tab.
+Slope. It's off by default; switch it on with **ON** on the FILT 2 tab.
 
 - **Serial** (PAR off): the sound goes through Filter 1, then Filter 2. Each one cuts
   on top of the other. The classic use is a high-pass into a low-pass: Filter 2's
@@ -316,9 +329,9 @@ Switching Filter 2 on or off, or flipping PAR, fades over 10 ms, so it doesn't c
 mid-note. While Filter 2 is off it isn't run at all and costs no CPU.
 
 Filter 2's knobs are mod destinations too (**Cutoff 2**, **Res 2**, **Drive 2**), in the
-same units as Filter 1's. In mod mode the F1 and F2 tabs stay clickable, so you can arm
-a source, switch to F2 and drag its knobs. A tab whose knobs have routes, but isn't
-showing, gets a small dot in the mod colour, so no route is ever out of sight.
+same units as Filter 1's. In mod mode the FILT 1 and FILT 2 tabs stay clickable, so you
+can arm a source, switch to FILT 2 and drag its knobs. A tab whose knobs have routes, but
+isn't showing, gets a small dot in the mod colour, so no route is ever out of sight.
 
 ### The bitcrusher
 
@@ -363,14 +376,15 @@ up, and the result is kept within the destination's range.
 
 Sources:
 
-- **LFO**: swings both ways, −1 to +1.
+- **LFO 1**, **LFO 2**: swing both ways, −1 to +1.
 - **Mod Env**: 0 to 1, following the mod envelope's shape over each note.
 - **Velocity**: 0 to 1, how hard the note was played. Fixed for the length of the note.
-- **Random**: the LFO's sample & hold, −1 to +1. A new random level each LFO cycle,
-  following the LFO's Rate and SYNC. Each note gets its own levels while RETRIG is on.
+- **Random**: LFO 1's sample & hold, −1 to +1. A new random level each LFO 1 cycle,
+  following LFO 1's Rate and SYNC. Each note gets its own levels while LFO 1's RETRIG is
+  on. (LFO 2 has no Random of its own.)
 
-LFO and Random both follow the LFO's Fade, so with a fade set they ramp in or out over
-each note.
+Each LFO follows its own Fade, so with a fade set it ramps in or out over each note.
+Random follows LFO 1's Fade.
 
 Destinations, and what a slot's amount at 100% means for each:
 
@@ -398,10 +412,12 @@ Some starting points:
 
 - Mod Env → Cutoff, positive: a filter pluck on every note.
 - Mod Env → Drive, positive: a growl on each note's attack that settles to clean.
-- LFO → Shape: the wave slowly morphs, like a filter sweep from the source itself.
-- LFO → Pitch, small amount, Fade at In 800 ms: delayed vibrato that arrives once a
+- LFO 1 → Shape: the wave slowly morphs, like a filter sweep from the source itself.
+- LFO 1 → Pitch, small amount, Fade at In 800 ms: delayed vibrato that arrives once a
   note is held.
-- LFO → Cutoff, Fade at Out 1 s: a wobble on the attack that settles to still.
+- LFO 1 → Cutoff, Fade at Out 1 s: a wobble on the attack that settles to still.
+- LFO 1 → Cutoff synced to 1/8, plus LFO 2 → Shape slow and free: a rhythmic wobble
+  whose tone keeps drifting.
 - Mod Env → Steps, around −4 oct: each note starts chiptune-crunchy and cleans up.
 - Velocity → Bits, negative: harder hits get grittier.
 - Mod Env → Pitch 2: osc 2 starts off-pitch and slides in, a "zap" on every note.
@@ -420,15 +436,15 @@ knob.
 
 Mod mode sets up modulation by dragging knobs, without going through the matrix.
 
-1. Click a chip in the header (**LFO**, **ENV**, **VEL** or **RAND**). It lights up in the mod colour
-   and the window switches to an x-ray view of that source:
+1. Click a Source Select chip (**LFO 1**, **LFO 2**, **ENV**, **VEL** or **RAND**). It
+   lights up in the mod colour and the window switches to an x-ray view of that source:
    - Every knob it can move gets its name in the mod colour, outlined like a chip, so
      you can see at a glance where the source can go.
    - Knobs it already moves show a mod arc (and dot) for **just that source's** reach.
    - Knobs that can't be modulated go dim and ignore the mouse.
 2. Drag a target knob up or down to set how much the source moves it. The knob's own
    value doesn't change; you're setting the route's amount, and the readout shows it
-   in the destination's unit (like `LFO > Cutoff  +2.0 oct`). Hold Shift for fine control.
+   in the destination's unit (like `LFO 1 > Cutoff  +2.0 oct`). Hold Shift for fine control.
    - Hovering a target the source doesn't reach yet shows **drag to add** in the
      readout. The first drag claims the first free matrix slot. If all 16 are used, the
      readout says **Matrix full**.
@@ -445,7 +461,7 @@ Mod mode sets up modulation by dragging knobs, without going through the matrix.
 
 **The live tick.** While a note plays in mod mode, a short tick in the mod colour rides
 across the value arc, showing where the source is pushing that knob right now. It
-follows the newest note, like the screen. With the LFO you see it sweep, with ENV rise
+follows the newest note, like the screen. With an LFO you see it sweep, with ENV rise
 and fall, with VEL sit where the key was struck, and with RAND jump each step.
 
 Greyed-out knobs whose section is off (like the Osc 2 knobs with Osc 2 off) can still be
@@ -481,15 +497,16 @@ The very first note never slides, since there's nothing to slide from.
 
 ### LFO sync and retrigger
 
-With SYNC on, the LFO's speed follows the DAW's tempo. With RETRIG off as well, the
-shared LFO also locks to the song position while the transport plays, so it lands in the
-same place on every bar. With RETRIG on, each note gets its own LFO that starts from the
-beginning of its cycle, which suits per-note wobbles that start the same way every time.
+This applies to each LFO on its own. With SYNC on, the LFO's speed follows the DAW's
+tempo. With RETRIG off as well, the shared LFO also locks to the song position while the
+transport plays, so it lands in the same place on every bar. With RETRIG on, each note
+gets its own LFO that starts from the beginning of its cycle, which suits per-note
+wobbles that start the same way every time.
 
 ### LFO fade
 
-Fade sets how much of the LFO each note gets over time, counted from the moment the note
-starts:
+Each LFO has its own Fade. It sets how much of that LFO each note gets over time, counted
+from the moment the note starts:
 
 - **Centre (Off)**: the full LFO straight away, as without a fade.
 - **Right (In)**: the LFO starts at nothing and rises steadily to full over the set time,
@@ -505,8 +522,8 @@ or `off`.
 Every note gets its own fade, even with RETRIG off: the shared LFO keeps running, but each
 note's share of it still starts from that note's beginning. A legato pitch change in mono
 doesn't restart the fade, just as it doesn't restart the envelopes. Fade scales the LFO's
-output, so it affects every route from LFO and Random at once, and the live tick in mod
-mode shows the faded value.
+output, so it affects every route from that LFO at once (for LFO 1, Random too), and the
+live tick in mod mode shows the faded value.
 
 ### The screens
 
@@ -539,9 +556,9 @@ gridlines at 100 Hz, 1 kHz and 10 kHz.
 - **OUT**: a live spectrum of the output behind the curve, as a soft filled hill. It has
   its own scale, from 0 dBFS at the top to −90 dBFS at the bottom.
 
-The screen's chips fade and ignore clicks in mod mode. (The Filter panel's F1 and F2
-tabs don't: see [Two filters](#two-filters).)
+The screen's chips fade and ignore clicks in mod mode. (The Filter panel's FILT 1 and
+FILT 2 tabs don't: see [Two filters](#two-filters). Nor do the LFO tabs.)
 
-The **small waves** beside each Shape knob (Osc 1, Osc 2 and the LFO) show the shape
-that knob is set to, without modulation. Each sits in a little frame like a tiny copy of
-the screen, with a centre line. Osc 2's dims while Osc 2 is off.
+The **small waves** beside each Shape knob (Osc 1, Osc 2 and whichever LFO is showing)
+show the shape that knob is set to, without modulation. Each sits in a little frame like
+a tiny copy of the screen, with a centre line. Osc 2's dims while Osc 2 is off.
