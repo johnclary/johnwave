@@ -6,6 +6,7 @@
 //! `knob::armed`) the switches and toggles fade and stop taking clicks, so the knobs you
 //! can paint stand out.
 
+use crate::modulation::{is_routed, MatrixSlot, SlotChoice};
 use crate::theme::*;
 use nice_plug::prelude::{BoolParam, Enum, EnumParam, Param, ParamSetter};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -406,3 +407,64 @@ pub fn glow_title(ui: &mut egui::Ui, text: &str) {
 
 /// The title's glow rings: (how far out, in points; strength 0..1).
 const TITLE_GLOW: [(f32, f32); 2] = [(3.0, 0.05), (1.5, 0.12)];
+
+/// How visible things that aren't mod targets (screens, curves) stay in mod mode (0..1).
+pub const MOD_MODE_FADE: f32 = 0.3;
+
+/// The source armed for mod mode, as the plugin's slot choice, or `None` when mod mode is
+/// off. The knobs keep it as a plain number (the choice's index), so they don't need to
+/// know any plugin's sources.
+pub fn armed_slot<S: SlotChoice>(ui: &egui::Ui) -> Option<S> {
+    crate::knob::armed(ui).filter(|&i| i < S::variants().len()).map(S::from_index)
+}
+
+/// Arm a source for mod mode, or `None` to leave it.
+pub fn set_armed_slot<S: SlotChoice>(ui: &egui::Ui, source: Option<S>) {
+    crate::knob::set_armed(ui, source.map(|s| s.to_index()));
+}
+
+/// The mod mode chips, like `LFO ENV VEL RAND`: one per `(source, label)`. Click one to
+/// arm it, and every knob shows just what that source does; drag a knob to set its
+/// amount. Click it again, or press Esc, to leave mod mode.
+///
+/// A chip has three looks: plain (like the other buttons) when the source goes nowhere,
+/// dimmed in the mod colour when it's routed to at least one knob, and lit while it's armed.
+pub fn mod_chips<T: MatrixSlot>(ui: &mut egui::Ui, slots: &[T], chips: &[(T::Source, &str)]) {
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        set_armed_slot::<T::Source>(ui, None);
+    }
+    let armed = armed_slot::<T::Source>(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for &(source, label) in chips {
+            let color = MOD_COLOR;
+            let on = armed == Some(source);
+            let routed = is_routed(slots, source);
+            let response = ui
+                .scope(|ui| {
+                    let selection = &mut ui.visuals_mut().selection;
+                    selection.bg_fill = color.gamma_multiply(MOD_SELECTED_FILL);
+                    selection.stroke.color = color;
+                    let dim = color.gamma_multiply(MOD_ROUTED);
+                    let mut text = egui::RichText::new(label);
+                    if on {
+                        text = text.color(color);
+                    } else if routed {
+                        text = text.color(dim);
+                    }
+                    let response = ui.selectable_label(on, text);
+                    if !on {
+                        chip_outline(ui, &response, routed.then_some(dim));
+                    }
+                    response
+                })
+                .inner
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                set_armed_slot(ui, if on { None } else { Some(source) });
+            }
+            let hint = if on { "Drag a target knob".to_string() } else { "Select modulation source".to_string() };
+            crate::readout::report_text(ui, &format!("{} mod", source.name()), hint, &response);
+        }
+    });
+}

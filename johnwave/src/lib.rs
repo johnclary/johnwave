@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 mod editor;
 mod env;
-mod matrix_target;
 mod modulation;
 mod notes;
 mod osc;
@@ -21,6 +20,7 @@ use env::AdsrSettings;
 use filter::{FilterSlope, FilterType};
 use lfo::{Lfo, SyncDivision};
 use modulation::{enum_id, LiveSources, ModSlotParams, Routes, SlotDest, SlotSource, MATRIX_SLOTS};
+use shared::modulation::Dest;
 use nice_plug::plugin::ParamValue;
 use notes::NoteStack;
 use screen::{OutputCapture, SharedScreen};
@@ -673,13 +673,7 @@ fn pitch_offset_st(bend: f32, bend_range_st: f32, coarse_st: f32, fine_cents: f3
 /// amount to its destination's unit. A slot with a blank source or destination is
 /// skipped.
 pub(crate) fn matrix_routes(slots: impl Iterator<Item = (SlotSource, SlotDest, f32)>) -> Routes {
-    let mut routes = Routes::EMPTY;
-    for (source, dest, amount) in slots {
-        if let (Some(source), Some(dest)) = (source.source(), dest.dest()) {
-            routes.add(source, dest, amount * dest.max_amount());
-        }
-    }
-    routes
+    shared::modulation::matrix_routes(slots.map(|(source, dest, amount)| (source.source(), dest.dest(), amount)))
 }
 
 /// The four knobs that came before the mod matrix: (old id, source, destination). Their
@@ -820,19 +814,8 @@ impl Johnwave {
         if !lfo.sync.value() {
             return lfo.rate.value();
         }
-        let division = lfo.division.value();
-        let bpm = transport.tempo.unwrap_or(120.0);
-        // Length of a bar in quarter notes: 4 in 4/4, 3 in 3/4, 3.5 in 7/8...
-        let bar_beats = match (transport.time_sig_numerator, transport.time_sig_denominator) {
-            (Some(num), Some(den)) if num > 0 && den > 0 => num as f64 * 4.0 / den as f64,
-            _ => 4.0,
-        };
-        if transport.playing && !lfo.retrigger.value() {
-            if let Some(pos) = transport.pos_beats() {
-                self.free_lfos[i].set_phase(division.phase_at(pos, bar_beats));
-            }
-        }
-        division.rate_hz(bpm, bar_beats)
+        let follow_song = !lfo.retrigger.value();
+        self.free_lfos[i].synced_rate(lfo.division.value(), transport, follow_song)
     }
 
     /// Once per block: pass what's being played to the window's screen, and ask it to

@@ -7,8 +7,10 @@
 
 use crate::filter::{CurveSettings, FilterSlope, FilterType};
 use crate::knob::Knob;
-use crate::matrix_target::MatrixTarget;
 use crate::modulation::{mod_offset, mod_span, LiveSources, ModDest, ModSlotParams, ModSource, Routes, SlotDest, SlotSource};
+use shared::matrix_target::MatrixTarget;
+use shared::modulation::is_routed;
+use shared::widgets::{armed_slot, mod_chips, MOD_MODE_FADE};
 use crate::screen::{OutputCapture, ScreenWave, SharedScreen};
 use crate::spectrum::{Spectrum, FFT_SIZE};
 use crate::trail::{Depth, Phosphor, Trail};
@@ -411,7 +413,7 @@ impl JohnwaveEditor {
                 // LFOs just below, so they share one panel.
                 panel(ui, "Modulation", |ui| {
                     sub_label(ui, "Source Select");
-                    mod_chips(ui, &p.mod_slots);
+                    mod_chips(ui, &p.mod_slots, &MOD_CHIPS);
 
                     ui.add_space(mod_env_gap);
                     titled_divider(ui, "Mod Envelope", |_| {});
@@ -427,7 +429,7 @@ impl JohnwaveEditor {
                     // somewhere.
                     ui.add_space(4.0 + above_line);
                     titled_divider(ui, "LFO", |_| {});
-                    let marks = [is_routed(&p.mod_slots, ModSource::Lfo), is_routed(&p.mod_slots, ModSource::Lfo2)];
+                    let marks = [is_routed(&p.mod_slots, SlotSource::Lfo), is_routed(&p.mod_slots, SlotSource::Lfo2)];
                     ui.horizontal(|ui| lfo_tabs(ui, &p.lfo_tab, marks));
                     // The tabs sit up near the line, with the spare room under them, so
                     // they read as part of the title rather than the knobs.
@@ -553,14 +555,14 @@ fn mod_target<'a>(
     routes: &Routes,
     dest: ModDest,
     to_position: impl Fn(f32) -> f32,
-) -> MatrixTarget<'a> {
+) -> MatrixTarget<'a, ModSlotParams> {
     let position = |offset| to_position(offset).clamp(0.0, 1.0);
     let span = mod_span(routes, dest, armed.map(|a| a.source))
         .map(|(lo, hi)| (position(lo), position(hi)));
     let live = armed
         .and_then(|a| mod_offset(routes, dest, a.source, a.value?))
         .map(position);
-    MatrixTarget { dest, armed: armed.map(|a| a.source), span, live, slots }
+    MatrixTarget { dest: SlotDest::of(dest), armed: armed.map(|a| SlotSource::of(a.source)), span, live, slots }
 }
 
 /// The source armed for mod mode, and where it is right now (`None` while nothing is
@@ -572,80 +574,19 @@ struct Armed {
 }
 
 
-/// How visible the screen stays in mod mode (0..1).
-const MOD_MODE_FADE: f32 = 0.3;
-
-/// The source armed for mod mode, or `None` when it's off. The knobs (in `shared`) keep it as a plain number, its place in
-/// `ModSource::ALL`, so they don't need to know this synth's sources.
+/// The source armed for mod mode, or `None` when it's off.
 fn armed_source(ui: &egui::Ui) -> Option<ModSource> {
-    crate::knob::armed(ui).and_then(|i| ModSource::ALL.get(i).copied())
+    armed_slot::<SlotSource>(ui).and_then(SlotSource::source)
 }
 
-fn set_armed(ui: &egui::Ui, source: Option<ModSource>) {
-    let index = source.and_then(|s| ModSource::ALL.iter().position(|&a| a == s));
-    crate::knob::set_armed(ui, index);
-}
-
-/// The mod mode chips: `LFO ENV VEL RAND`. Click one to arm it, and every knob shows
-/// just what that source does; drag a knob to set its amount. Click it again, or press
-/// Esc, to leave mod mode.
-///
-/// A chip has three looks: plain (like the other buttons) when the source goes nowhere,
-/// dimmed in the mod colour when it's routed to at least one knob, and lit while it's armed.
-fn mod_chips(ui: &mut egui::Ui, slots: &[ModSlotParams]) {
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        set_armed(ui, None);
-    }
-    let armed = armed_source(ui);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (source, label) in [
-            (ModSource::Lfo, "LFO 1"),
-            (ModSource::Lfo2, "LFO 2"),
-            (ModSource::ModEnv, "ENV"),
-            (ModSource::Velocity, "VEL"),
-            (ModSource::Random, "RAND"),
-        ] {
-            let color = MOD_COLOR;
-            let on = armed == Some(source);
-            let routed = is_routed(slots, source);
-            let response = ui
-                .scope(|ui| {
-                    let selection = &mut ui.visuals_mut().selection;
-                    selection.bg_fill = color.gamma_multiply(MOD_SELECTED_FILL);
-                    selection.stroke.color = color;
-                    let dim = color.gamma_multiply(MOD_ROUTED);
-                    let mut text = egui::RichText::new(label);
-                    if on {
-                        text = text.color(color);
-                    } else if routed {
-                        text = text.color(dim);
-                    }
-                    let response = ui.selectable_label(on, text);
-                    if !on {
-                        chip_outline(ui, &response, routed.then_some(dim));
-                    }
-                    response
-                })
-                .inner
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.clicked() {
-                set_armed(ui, if on { None } else { Some(source) });
-            }
-            let name = SlotSource::of(source).name();
-            let hint = if on { "Drag a target knob".to_string() } else { "Select modulation source".to_string() };
-            crate::readout::report_text(ui, &format!("{name} mod"), hint, &response);
-        }
-    });
-}
-
-/// True if any mod slot sends `source` somewhere with a non-zero amount.
-fn is_routed(slots: &[ModSlotParams], source: ModSource) -> bool {
-    let wanted = SlotSource::of(source);
-    slots
-        .iter()
-        .any(|s| s.source.value() == wanted && s.dest.value() != SlotDest::Off && s.amount.value() != 0.0)
-}
+/// The mod mode chips: `LFO 1 LFO 2 ENV VEL RAND` (see `shared::widgets::mod_chips`).
+const MOD_CHIPS: [(SlotSource, &str); 5] = [
+    (SlotSource::Lfo, "LFO 1"),
+    (SlotSource::Lfo2, "LFO 2"),
+    (SlotSource::ModEnv, "ENV"),
+    (SlotSource::Velocity, "VEL"),
+    (SlotSource::Random, "RAND"),
+];
 
 /// The readout box is a flat strip in the header, as wide as the middle and right
 /// columns together, so long mod mode text fits.

@@ -8,6 +8,8 @@ pub mod filter;
 pub mod freq_view;
 pub mod knob;
 pub mod lfo;
+pub mod matrix_target;
+pub mod modulation;
 pub mod neon;
 pub mod readout;
 pub mod repaint;

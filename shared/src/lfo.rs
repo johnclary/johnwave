@@ -10,7 +10,7 @@
 //! Instant jumps (the square's edges, each new random level) would click when they move
 //! the cutoff or pitch, so they're spread over a short ramp of `EDGE_S`.
 
-use nice_plug::prelude::Enum;
+use nice_plug::prelude::{Enum, Transport};
 use std::f32::consts::TAU;
 
 /// The longest LFO Fade, either way: 10 s.
@@ -96,6 +96,20 @@ impl Lfo {
         self.phase = new_phase;
     }
 
+    /// The speed of an LFO synced to `division` at the DAW's tempo. With `follow_song`
+    /// set and the song playing, it also jumps to where the song position says it should
+    /// be, so its cycle always lands on the beat (or on the bar, for the bar lengths).
+    pub fn synced_rate(&mut self, division: SyncDivision, transport: &Transport, follow_song: bool) -> f32 {
+        let bpm = transport.tempo.unwrap_or(120.0);
+        let bar_beats = bar_beats(transport);
+        if follow_song && transport.playing {
+            if let Some(pos) = transport.pos_beats() {
+                self.set_phase(division.phase_at(pos, bar_beats));
+            }
+        }
+        division.rate_hz(bpm, bar_beats)
+    }
+
     /// One sample of output, then advance by `rate_hz`.
     /// `shape` runs 0..=1: 0 = sine, ⅓ = triangle, ⅔ = saw, 1 = square.
     pub fn next(&mut self, rate_hz: f32, sample_rate: f32, shape: f32) -> LfoOut {
@@ -173,6 +187,15 @@ fn square(p: f32, edge: f32) -> f32 {
 
 fn wrap(x: f32) -> f32 {
     x - x.floor()
+}
+
+/// Length of a bar in quarter notes: 4 in 4/4, 3 in 3/4, 3.5 in 7/8... 4 when the DAW
+/// doesn't say.
+pub fn bar_beats(transport: &Transport) -> f64 {
+    match (transport.time_sig_numerator, transport.time_sig_denominator) {
+        (Some(num), Some(den)) if num > 0 && den > 0 => num as f64 * 4.0 / den as f64,
+        _ => 4.0,
+    }
 }
 
 /// How long one LFO cycle lasts when synced to tempo. Listed slowest to fastest.

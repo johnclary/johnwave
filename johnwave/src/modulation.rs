@@ -29,10 +29,15 @@
 //!
 //! As with every knob, a positive amount turns it clockwise. For Bits and Steps that
 //! means cleaner, so a negative amount is what adds crush.
+//!
+//! The parts every plugin shares (the route list, the mod arc's maths, passing values to
+//! the window) are in `shared::modulation`. This file is the synth's own lists.
 
 use nice_plug::prelude::*;
-use std::sync::atomic::Ordering;
+use shared::modulation::{Dest, LiveValues, MatrixSlot, SlotChoice, SlotDestChoice, Source};
 use std::sync::Arc;
+
+pub use shared::modulation::{enum_id, mod_offset, mod_span};
 
 /// Things that can modulate. Values are −1..=1 (bipolar) or 0..=1 (unipolar).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -53,9 +58,10 @@ impl ModSource {
     /// Every source, in the order the window lists them.
     pub const ALL: [ModSource; 5] =
         [ModSource::Lfo, ModSource::Lfo2, ModSource::ModEnv, ModSource::Velocity, ModSource::Random];
+}
 
-    /// The lowest and highest values this source can reach.
-    pub fn range(self) -> (f32, f32) {
+impl Source for ModSource {
+    fn range(self) -> (f32, f32) {
         match self {
             ModSource::Lfo | ModSource::Lfo2 | ModSource::Random => (-1.0, 1.0),
             ModSource::ModEnv | ModSource::Velocity => (0.0, 1.0),
@@ -89,9 +95,8 @@ pub enum ModDest {
     CrushMix,
 }
 
-impl ModDest {
-    /// How far a matrix slot at 100% pushes this destination, in its own unit.
-    pub fn max_amount(self) -> f32 {
+impl Dest for ModDest {
+    fn max_amount(self) -> f32 {
         match self {
             ModDest::Morph => 1.0,
             ModDest::Osc2Morph => 1.0,
@@ -118,8 +123,7 @@ impl ModDest {
         }
     }
 
-    /// A slot amount (−1..=1) written in this destination's unit, like "+2.0 oct".
-    pub fn format_amount(self, amount: f32) -> String {
+    fn format_amount(self, amount: f32) -> String {
         let value = amount * self.max_amount();
         match self {
             ModDest::Morph
@@ -180,11 +184,6 @@ impl SlotSource {
             ModSource::Velocity => SlotSource::Velocity,
             ModSource::Random => SlotSource::Random,
         }
-    }
-
-    /// Its name as the window shows it ("Mod Env").
-    pub fn name(self) -> &'static str {
-        Self::variants()[self.to_index()]
     }
 
     /// The source, or `None` for Off.
@@ -292,11 +291,6 @@ impl SlotDest {
         }
     }
 
-    /// Its name as the window shows it ("Crush Mix").
-    pub fn name(self) -> &'static str {
-        Self::variants()[self.to_index()]
-    }
-
     /// The destination, or `None` for Off.
     pub fn dest(self) -> Option<ModDest> {
         match self {
@@ -324,20 +318,24 @@ impl SlotDest {
             SlotDest::Porta => Some(ModDest::Porta),
         }
     }
+}
 
-    /// A slot amount (−1..=1) as text: in the destination's unit, or a plain
-    /// percentage while the destination is blank.
-    pub fn format_amount(self, amount: f32) -> String {
+impl SlotChoice for SlotSource {
+    const OFF: Self = SlotSource::Off;
+}
+
+impl SlotChoice for SlotDest {
+    const OFF: Self = SlotDest::Off;
+}
+
+impl SlotDestChoice for SlotDest {
+    /// In the destination's unit, or a plain percentage while the destination is blank.
+    fn format_amount(self, amount: f32) -> String {
         match self.dest() {
             Some(dest) => dest.format_amount(amount),
             None => format!("{:+.0}%", amount * 100.0),
         }
     }
-}
-
-/// The id an enum choice is saved under in patches (its `#[id = "..."]`).
-pub fn enum_id<T: Enum>(choice: T) -> &'static str {
-    T::ids().expect("every choice has an #[id]")[choice.to_index()]
 }
 
 /// How many slots the mod matrix has.
@@ -377,50 +375,26 @@ impl ModSlotParams {
     }
 }
 
-/// One source → destination connection.
-#[derive(Clone, Copy, Debug)]
-pub struct Route {
-    pub source: ModSource,
-    pub dest: ModDest,
-    /// In the destination's unit (see the module docs). Can be negative, which flips it.
-    pub amount: f32,
+impl MatrixSlot for ModSlotParams {
+    type Source = SlotSource;
+    type Dest = SlotDest;
+    fn source(&self) -> &EnumParam<SlotSource> {
+        &self.source
+    }
+    fn dest(&self) -> &EnumParam<SlotDest> {
+        &self.dest
+    }
+    fn amount(&self) -> &FloatParam {
+        &self.amount
+    }
 }
+
+/// The matrix as a list of routes, with room for one per slot.
+pub type Routes = shared::modulation::Routes<ModSource, ModDest, MATRIX_SLOTS>;
 
 /// Room for one route per matrix slot.
+#[cfg(test)]
 const MAX_ROUTES: usize = MATRIX_SLOTS;
-
-/// A fixed-size list of routes. It uses a plain array instead of a `Vec`, so building
-/// it every sample never allocates memory (allocating on the audio thread can glitch).
-#[derive(Clone, Copy, Debug)]
-pub struct Routes {
-    list: [Route; MAX_ROUTES],
-    len: usize,
-}
-
-impl Routes {
-    /// No routes. `const` means it can be used to build constants, like in the tests.
-    pub const EMPTY: Routes = Routes {
-        list: [Route {
-            source: ModSource::Lfo,
-            dest: ModDest::Morph,
-            amount: 0.0,
-        }; MAX_ROUTES],
-        len: 0,
-    };
-
-    /// Add a route. Ignored if the list is full, or if `amount` is 0 (it would do nothing).
-    pub fn add(&mut self, source: ModSource, dest: ModDest, amount: f32) {
-        if amount != 0.0 && self.len < MAX_ROUTES {
-            self.list[self.len] = Route { source, dest, amount };
-            self.len += 1;
-        }
-    }
-
-    /// The routes added so far.
-    pub fn iter(&self) -> impl Iterator<Item = &Route> {
-        self.list[..self.len].iter()
-    }
-}
 
 /// One voice's source values for the current sample.
 #[derive(Clone, Copy, Default, Debug)]
@@ -508,70 +482,25 @@ pub fn apply(routes: &Routes, sources: &ModSources) -> ModOffsets {
     offsets
 }
 
-/// How far the routes can push `dest`, as `(lowest, highest)` offsets in its unit, or
-/// `None` if nothing is routed there. With `only` set, just that source's routes count
-/// (mod mode's view). The knobs draw this as their mod arc.
-///
-/// Each route reaches from `amount × source's lowest` to `amount × source's highest`
-/// (swapped when the amount is negative). Routes to the same destination add up, so
-/// their lowest points add and their highest points add.
-pub fn mod_span(routes: &Routes, dest: ModDest, only: Option<ModSource>) -> Option<(f32, f32)> {
-    let mut span = None;
-    for route in routes.iter().filter(|r| r.dest == dest && only.is_none_or(|s| r.source == s)) {
-        let (lo, hi) = route.source.range();
-        let (a, b) = (lo * route.amount, hi * route.amount);
-        let (total_lo, total_hi) = span.unwrap_or((0.0, 0.0));
-        span = Some((total_lo + a.min(b), total_hi + a.max(b)));
-    }
-    span
-}
-
-/// Where `source`'s routes to `dest` push it right now, when the source is at `value`:
-/// the sum of `value × amount` over those routes, or `None` if `source` doesn't reach
-/// `dest`. Mod mode draws this as the live tick on the arc.
-pub fn mod_offset(routes: &Routes, dest: ModDest, source: ModSource, value: f32) -> Option<f32> {
-    routes
-        .iter()
-        .filter(|r| r.dest == dest && r.source == source)
-        .map(|r| value * r.amount)
-        .reduce(|a, b| a + b)
-}
-
 /// The newest voice's source values, passed from the audio thread to the window for
-/// the live tick. One atomic number per source (like the screen's Morph), NaN while
-/// nothing is playing.
-pub struct LiveSources([AtomicF32; ModSource::ALL.len()]);
-
-impl Default for LiveSources {
-    fn default() -> Self {
-        // `std::array::from_fn` builds the array by calling the closure once per slot.
-        Self(std::array::from_fn(|_| AtomicF32::new(f32::NAN)))
-    }
-}
+/// the live tick. NaN (shown as `None`) while nothing is playing.
+#[derive(Default)]
+pub struct LiveSources(LiveValues<{ ModSource::ALL.len() }>);
 
 impl LiveSources {
+    /// Where `source` sits in the list: its place in `ModSource::ALL`.
     fn index(source: ModSource) -> usize {
-        match source {
-            ModSource::Lfo => 0,
-            ModSource::Lfo2 => 1,
-            ModSource::ModEnv => 2,
-            ModSource::Velocity => 3,
-            ModSource::Random => 4,
-        }
+        ModSource::ALL.iter().position(|&s| s == source).unwrap_or(0)
     }
 
     /// Called by the audio thread: the newest voice's values, or `None` when silent.
     pub fn store(&self, sources: Option<ModSources>) {
-        for source in ModSource::ALL {
-            let value = sources.map_or(f32::NAN, |s| s.get(source));
-            self.0[Self::index(source)].store(value, Ordering::Relaxed);
-        }
+        self.0.store(sources.map(|s| ModSource::ALL.map(|source| s.get(source))));
     }
 
     /// Called by the window: where `source` is right now, or `None` when silent.
     pub fn get(&self, source: ModSource) -> Option<f32> {
-        let value = self.0[Self::index(source)].load(Ordering::Relaxed);
-        (!value.is_nan()).then_some(value)
+        self.0.get(Self::index(source))
     }
 }
 
