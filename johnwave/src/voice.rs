@@ -22,6 +22,10 @@ use std::f32::consts::FRAC_PI_2;
 
 pub const NUM_VOICES: usize = 8;
 
+/// The longest a glide can take, in seconds (the Porta knob's top end). Porta routes
+/// can't stretch it further.
+pub const MAX_PORTA_S: f32 = 2.0;
+
 /// The Porta (portamento) settings: how a new note slides in from the last one.
 #[derive(Clone, Copy, Debug)]
 pub struct Porta {
@@ -144,10 +148,15 @@ pub struct Voice {
     pitch: f32,
     /// `pitch` as a frequency in Hz.
     freq: f32,
-    /// How far `pitch` moves each sample while gliding.
-    glide_step: f32,
-    /// Samples left in the current glide (0 = not gliding).
-    glide_left: u32,
+    /// Where the current glide started, in MIDI semitones.
+    glide_from: f32,
+    /// How long the current glide takes before modulation, in seconds (the Porta knob
+    /// when the note started).
+    glide_s: f32,
+    /// How far along the glide is: 0 at the start, 1 when it has arrived (and when not
+    /// gliding). An `f64`, so adding a tiny step every sample for seconds on end doesn't
+    /// pile up rounding errors.
+    glide_progress: f64,
     velocity: Smoother<f32>,
     /// Osc 1 and osc 2 of each unison copy. Only the first `unison_voices` run.
     osc1: [MorphOsc; MAX_COPIES],
@@ -184,8 +193,9 @@ impl Default for Voice {
             age: 0,
             pitch: 69.0,
             freq: 440.0,
-            glide_step: 0.0,
-            glide_left: 0,
+            glide_from: 69.0,
+            glide_s: 0.0,
+            glide_progress: 1.0,
             velocity: Smoother::new(SmoothingStyle::Linear(5.0)),
             osc1: Default::default(),
             osc2: Default::default(),
@@ -234,7 +244,7 @@ impl Voice {
                 self.osc2[i].set_phase(phase);
             }
         }
-        self.glide_to(note, glide, sample_rate);
+        self.glide_to(note, glide);
         self.held = true;
         self.age = age;
         self.velocity.set_target(sample_rate, velocity);
@@ -271,22 +281,23 @@ impl Voice {
     /// Change pitch without retriggering anything (mono legato): slide there with a
     /// `glide`, or jump straight there without one.
     ///
-    /// The slide is a straight line in semitones, so it sounds even all the way. It's
-    /// counted in samples, so it lands exactly on the note at the end.
-    pub fn glide_to(&mut self, note: u8, glide: Option<Glide>, sample_rate: f32) {
+    /// The slide is a straight line in semitones, so it sounds even all the way. It
+    /// tracks how far along it is rather than counting samples, so Porta routes can
+    /// speed it up or slow it down as it goes, and it lands exactly on the note.
+    pub fn glide_to(&mut self, note: u8, glide: Option<Glide>) {
         self.note = note;
         match glide {
             Some(g) => {
-                let samples = (g.seconds * sample_rate).round().max(1.0);
                 self.pitch = g.from;
                 self.freq = pitch_to_freq(g.from);
-                self.glide_step = (note as f32 - g.from) / samples;
-                self.glide_left = samples as u32;
+                self.glide_from = g.from;
+                self.glide_s = g.seconds;
+                self.glide_progress = 0.0;
             }
             None => {
                 self.pitch = note as f32;
                 self.freq = util::midi_key_to_freq(note);
-                self.glide_left = 0;
+                self.glide_progress = 1.0;
             }
         }
     }
@@ -297,18 +308,26 @@ impl Voice {
         self.pitch
     }
 
-    /// Move one sample further along the glide, if there is one.
-    fn advance_glide(&mut self) {
-        if self.glide_left == 0 {
+    /// Move one sample further along the glide, if there is one. `porta_oct` is how
+    /// far the Porta routes stretch it right now: +1 doubles the time, −1 halves it.
+    fn advance_glide(&mut self, porta_oct: f32, sample_rate: f32) {
+        if self.glide_progress >= 1.0 {
             return;
         }
-        self.glide_left -= 1;
-        if self.glide_left == 0 {
+        let seconds = (self.glide_s * porta_oct.exp2()).min(MAX_PORTA_S);
+        // At least one sample long, so even the shortest glide still moves.
+        let samples = (seconds * sample_rate).max(1.0) as f64;
+        self.glide_progress += 1.0 / samples;
+        // The tolerance soaks up the last bit of rounding, so it arrives on the sample
+        // it should rather than one late.
+        if self.glide_progress >= 1.0 - 1e-9 {
             // Land exactly on the note, with no rounding left over.
+            self.glide_progress = 1.0;
             self.pitch = self.note as f32;
             self.freq = util::midi_key_to_freq(self.note);
         } else {
-            self.pitch += self.glide_step;
+            let distance = self.note as f32 - self.glide_from;
+            self.pitch = self.glide_from + distance * self.glide_progress as f32;
             self.freq = pitch_to_freq(self.pitch);
         }
     }
@@ -364,7 +383,7 @@ impl Voice {
 
         // 2. Run them through the routes to get how far each setting is pushed.
         let off = modulation::apply(&p.routes, &sources);
-        self.advance_glide();
+        self.advance_glide(off.porta_oct, sample_rate);
 
         // 3. Knob value + offset. Pitch and cutoff work in semitones and octaves, then
         // turn into a frequency multiplier: +12 st or +1 oct doubles, −1 oct halves.
@@ -526,9 +545,9 @@ impl VoicePool {
 
     /// Mono: move the single voice to `note` while a key is held, without
     /// retriggering. With Porta on it slides from wherever its pitch is now.
-    pub fn mono_glide(&mut self, note: u8, sample_rate: f32, porta: Porta) {
+    pub fn mono_glide(&mut self, note: u8, porta: Porta) {
         let glide = porta.glide(Some(self.voices[0].pitch()), true);
-        self.voices[0].glide_to(note, glide, sample_rate);
+        self.voices[0].glide_to(note, glide);
         self.last_note = Some(note);
     }
 
@@ -1121,7 +1140,7 @@ mod tests {
     fn glide_slides_evenly_and_lands_on_time() {
         let mut v = Voice::default();
         v.start(57, 1.0, 1, SR, None);
-        v.glide_to(69, Some(Glide { from: 57.0, seconds: 0.1 }), SR);
+        v.glide_to(69, Some(Glide { from: 57.0, seconds: 0.1 }));
         let step = |v: &mut Voice, seconds: f32| {
             for _ in 0..(seconds * SR) as usize {
                 v.next(&PARAMS, SR);
@@ -1133,9 +1152,41 @@ mod tests {
         assert_eq!(v.pitch(), 69.0);
         assert_eq!(v.freq, util::midi_key_to_freq(69));
         // Glides take the same time whatever the interval.
-        v.glide_to(45, Some(Glide { from: 69.0, seconds: 0.1 }), SR);
+        v.glide_to(45, Some(Glide { from: 69.0, seconds: 0.1 }));
         step(&mut v, 0.05);
         assert!((v.pitch() - 57.0).abs() < 0.01, "halfway at {}", v.pitch());
+    }
+
+    #[test]
+    fn porta_routes_stretch_the_glide_as_it_goes() {
+        // The shared LFO held at +1, routed +1 oct: the 0.1 s glide takes 0.2 s.
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Lfo, ModDest::Porta, 1.0);
+        let lfos = held_lfo1(LfoOut { wave: 1.0, random: 0.0 }, 0.0);
+        let p = VoiceParams { lfos, routes, ..PARAMS };
+        let mut v = Voice::default();
+        v.start(57, 1.0, 1, SR, None);
+        v.glide_to(69, Some(Glide { from: 57.0, seconds: 0.1 }));
+        for _ in 0..(0.1 * SR) as usize {
+            v.next(&p, SR);
+        }
+        assert!((v.pitch() - 63.0).abs() < 0.01, "halfway at {}", v.pitch());
+        // Halfway, the route goes away: the rest takes the knob's time, 0.05 s.
+        for _ in 0..(0.05 * SR) as usize {
+            v.next(&PARAMS, SR);
+        }
+        assert_eq!(v.pitch(), 69.0);
+    }
+
+    #[test]
+    fn porta_routes_cant_switch_porta_on() {
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Velocity, ModDest::Porta, 6.0);
+        let mut pool = VoicePool::default();
+        pool.note_on(60, 1.0, SR, Porta::OFF);
+        pool.note_on(72, 1.0, SR, Porta::OFF);
+        pool.next(&VoiceParams { routes, ..PARAMS }, SR);
+        assert_eq!(pitch_of(&pool, 72), 72.0);
     }
 
     #[test]
@@ -1175,14 +1226,14 @@ mod tests {
         let mut pool = VoicePool::default();
         pool.mono_start(60, 1.0, SR, GLIDE);
         assert_eq!(pool.voices[0].pitch(), 60.0);
-        pool.mono_glide(72, SR, GLIDE);
+        pool.mono_glide(72, GLIDE);
         // Halfway there, change course: the new glide starts from 66, not 72.
         for _ in 0..(0.05 * SR) as usize {
             pool.next(&PARAMS, SR);
         }
         let now = pool.voices[0].pitch();
         assert!((now - 66.0).abs() < 0.01, "at {now}");
-        pool.mono_glide(60, SR, GLIDE);
+        pool.mono_glide(60, GLIDE);
         assert_eq!(pool.voices[0].pitch(), now);
     }
 

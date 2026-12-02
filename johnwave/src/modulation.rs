@@ -21,6 +21,7 @@
 //! - Fine (both oscillators): cents
 //! - Amp Attack, Amp Decay, Amp Release: octaves (+1 doubles the time, −1 halves it)
 //! - Amp Sustain: level units (1.0 = the whole 0–100% range)
+//! - Porta (glide time): octaves (+1 doubles the time, −1 halves it)
 //! - Detune (unison spread): cents
 //! - Bits (crusher bit depth): bits
 //! - Steps (crusher stairs per cycle): octaves (+1 doubles the steps, −1 halves them)
@@ -82,6 +83,7 @@ pub enum ModDest {
     AmpDecay,
     AmpSustain,
     AmpRelease,
+    Porta,
     CrushBits,
     CrushSteps,
     CrushMix,
@@ -107,7 +109,7 @@ impl ModDest {
             // The Fine knob's reach in each direction.
             ModDest::Fine => 100.0,
             // 6 doublings: 5 ms can stretch to about a third of a second.
-            ModDest::AmpAttack | ModDest::AmpDecay | ModDest::AmpRelease => 6.0,
+            ModDest::AmpAttack | ModDest::AmpDecay | ModDest::AmpRelease | ModDest::Porta => 6.0,
             ModDest::AmpSustain => 1.0,
             ModDest::CrushBits => crate::crush::MAX_BITS - crate::crush::MIN_BITS,
             // From the top (256) to the bottom (2) is 7 halvings.
@@ -136,7 +138,8 @@ impl ModDest {
             | ModDest::CrushSteps
             | ModDest::AmpAttack
             | ModDest::AmpDecay
-            | ModDest::AmpRelease => format!("{value:+.1} oct"),
+            | ModDest::AmpRelease
+            | ModDest::Porta => format!("{value:+.1} oct"),
             ModDest::Pitch | ModDest::Osc2Pitch => format!("{value:+.1} st"),
             ModDest::CrushBits => format!("{value:+.1} bits"),
             ModDest::UnisonDetune | ModDest::Fine => format!("{value:+.0} ct"),
@@ -257,6 +260,8 @@ pub enum SlotDest {
     #[id = "amp_rel"]
     #[name = "Amp Release"]
     AmpRelease,
+    #[id = "porta"]
+    Porta,
 }
 
 impl SlotDest {
@@ -280,6 +285,7 @@ impl SlotDest {
             ModDest::AmpDecay => SlotDest::AmpDecay,
             ModDest::AmpSustain => SlotDest::AmpSustain,
             ModDest::AmpRelease => SlotDest::AmpRelease,
+            ModDest::Porta => SlotDest::Porta,
             ModDest::CrushBits => SlotDest::CrushBits,
             ModDest::CrushSteps => SlotDest::CrushSteps,
             ModDest::CrushMix => SlotDest::CrushMix,
@@ -315,6 +321,7 @@ impl SlotDest {
             SlotDest::AmpDecay => Some(ModDest::AmpDecay),
             SlotDest::AmpSustain => Some(ModDest::AmpSustain),
             SlotDest::AmpRelease => Some(ModDest::AmpRelease),
+            SlotDest::Porta => Some(ModDest::Porta),
         }
     }
 
@@ -457,6 +464,7 @@ pub struct ModOffsets {
     pub amp_decay_oct: f32,
     pub amp_sustain: f32,
     pub amp_release_oct: f32,
+    pub porta_oct: f32,
     pub crush_bits: f32,
     pub crush_steps_oct: f32,
     pub crush_mix: f32,
@@ -482,6 +490,7 @@ impl ModOffsets {
             ModDest::AmpDecay => self.amp_decay_oct += value,
             ModDest::AmpSustain => self.amp_sustain += value,
             ModDest::AmpRelease => self.amp_release_oct += value,
+            ModDest::Porta => self.porta_oct += value,
             ModDest::CrushBits => self.crush_bits += value,
             ModDest::CrushSteps => self.crush_steps_oct += value,
             ModDest::CrushMix => self.crush_mix += value,
@@ -701,6 +710,7 @@ mod tests {
         );
         assert_eq!(ModDest::AmpAttack.format_amount(0.5), "+3.0 oct");
         assert_eq!(ModDest::AmpSustain.format_amount(-0.3), "-30%");
+        assert_eq!(ModDest::Porta.format_amount(-0.25), "-1.5 oct");
     }
 
     #[test]

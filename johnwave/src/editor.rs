@@ -228,7 +228,13 @@ impl JohnwaveEditor {
                         ui.add(Knob::new(&p.gain, &setter, "Gain"));
                         ui.add(Knob::new(&p.pan, &setter, "Pan").bipolar());
                         ui.add(Knob::new(&p.bend_range, &setter, "Bend"));
-                        ui.add(Knob::new(&p.porta, &setter, "Porta"));
+                        // Porta routes are in octaves: each one doubles (or halves) the
+                        // glide time. At Off they do nothing, so no arc shows.
+                        ui.add(Knob::new(&p.porta, &setter, "Porta").mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::Porta,
+                            |offset| p.porta.preview_normalized(p.porta.modulated_plain_value() * offset.exp2()),
+                        )));
                         // Mix does nothing while Osc 2 is off.
                         ui.add(Knob::new(&p.osc_mix, &setter, "Mix").mod_target(mod_target(armed, &p.mod_slots,
                             &routes,

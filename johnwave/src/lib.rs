@@ -395,7 +395,7 @@ fn porta_param() -> FloatParam {
         0.0,
         FloatRange::Skewed {
             min: 0.0,
-            max: 2_000.0,
+            max: voice::MAX_PORTA_S * 1000.0,
             factor: FloatRange::skew_factor(-2.0),
         },
     )
@@ -775,7 +775,7 @@ impl Johnwave {
                         self.notes.push(note);
                         // Another key still held: change pitch only. Fresh press: retrigger.
                         if legato {
-                            self.voices.mono_glide(note, self.sample_rate, porta);
+                            self.voices.mono_glide(note, porta);
                         } else {
                             self.voices.mono_start(note, velocity, self.sample_rate, porta);
                         }
@@ -791,7 +791,7 @@ impl Johnwave {
                         match self.notes.top() {
                             // Fall back to the previously held key without retriggering
                             // (gliding back, with Porta on).
-                            Some(prev) => self.voices.mono_glide(prev, self.sample_rate, porta),
+                            Some(prev) => self.voices.mono_glide(prev, porta),
                             None => self.voices.mono().release(),
                         }
                     }
