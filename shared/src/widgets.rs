@@ -468,3 +468,24 @@ pub fn mod_chips<T: MatrixSlot>(ui: &mut egui::Ui, slots: &[T], chips: &[(T::Sou
         }
     });
 }
+
+/// The mini waves beside Shape knobs are squares as wide as a knob's circle.
+pub const KNOB_WAVE_SIZE: f32 = 44.0;
+/// Space between a mini wave's frame and its line.
+const KNOB_WAVE_PADDING: f32 = 5.0;
+
+/// One cycle of a wave (phase 0..1 in, −1..1 out), in a knob-sized square, for beside a
+/// Shape knob. Always the same accent colour as the knob arcs: it shows what the knob is
+/// set to, not what's playing. It's framed like a tiny screen, centre line and all.
+/// `off` dims it like an off knob, for when its section is switched off.
+pub fn knob_wave(ui: &mut egui::Ui, off: bool, wave: impl Fn(f32) -> f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(KNOB_WAVE_SIZE), egui::Sense::hover());
+    let mut painter = ui.painter_at(rect);
+    if off {
+        painter.multiply_opacity(ARC_OFF);
+    }
+    screen_frame(&painter, rect, FAINT);
+    let inner = rect.shrink(KNOB_WAVE_PADDING);
+    painter.line_segment([inner.left_center(), inner.right_center()], egui::Stroke::new(1.0, GRID));
+    crate::neon::neon_line(&painter, inner, |x| wave(x.fract()), accent(), 2.0);
+}

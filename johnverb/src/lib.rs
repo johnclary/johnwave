@@ -312,6 +312,7 @@ impl Plugin for Johnverb {
             JohnverbEditor::new(
                 self.params.clone(),
                 self.shared_sample_rate.clone(),
+                self.live_sources.clone(),
                 self.repaint.clone(),
             ),
         )
@@ -363,6 +364,8 @@ impl Plugin for Johnverb {
         // An effect works in place: each sample in the buffer arrives as the input and is
         // overwritten with the output. The layout is always stereo, so two channels.
         let mut sources = ModSources::default();
+        // The loudest output sample this block, to tell whether anything is sounding.
+        let mut peak = 0.0f32;
         for mut channel_samples in buffer.iter_samples() {
             // The LFO, then the routes: how far each knob is pushed this sample. The
             // offsets go on after the knobs' own smoothing, so the LFO moves them at its
@@ -393,16 +396,20 @@ impl Plugin for Johnverb {
                     )
                 }
             };
+            let (out_l, out_r) = (dry_l * (1.0 - mix) + wet_l * mix, dry_r * (1.0 - mix) + wet_r * mix);
+            peak = peak.max(out_l.abs()).max(out_r.abs());
             if let Some(s) = channel_samples.get_mut(0) {
-                *s = dry_l * (1.0 - mix) + wet_l * mix;
+                *s = out_l;
             }
             if let Some(s) = channel_samples.get_mut(1) {
-                *s = dry_r * (1.0 - mix) + wet_r * mix;
+                *s = out_r;
             }
         }
-        // Where the LFO ended up, for the window's live tick.
+        // Where the LFO ended up, for the window's live tick. The LFO never stops, but
+        // like the synth's tick (which goes when the notes do), it only shows while
+        // something is sounding: the input, or the tail still dying away.
         if self.editor_state.is_open() {
-            self.live_sources.store(Some(sources.all()));
+            self.live_sources.store((peak > SILENCE).then(|| sources.all()));
         }
         ProcessStatus::Tail((tail_s(p) * self.sample_rate) as u32)
     }
@@ -475,6 +482,9 @@ fn size_skew() -> f32 {
 
 /// The sample rate the plate starts at, before the host says what it really is.
 const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
+
+/// Output below this (about −80 dB) counts as silence, for hiding the live tick.
+const SILENCE: f32 = 1e-4;
 
 /// The Decay and Damping knobs' ranges, which modulation stays inside too.
 const MIN_DECAY_S: f32 = 0.2;

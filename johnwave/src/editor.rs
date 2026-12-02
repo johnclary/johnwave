@@ -10,7 +10,7 @@ use crate::knob::Knob;
 use crate::modulation::{mod_offset, mod_span, LiveSources, ModDest, ModSlotParams, ModSource, Routes, SlotDest, SlotSource};
 use shared::matrix_target::MatrixTarget;
 use shared::modulation::is_routed;
-use shared::widgets::{armed_slot, mod_chips, MOD_MODE_FADE};
+use shared::widgets::{armed_slot, knob_wave, mod_chips, MOD_MODE_FADE};
 use crate::screen::{OutputCapture, ScreenWave, SharedScreen};
 use crate::spectrum::{Spectrum, FFT_SIZE};
 use crate::trail::{Depth, Phosphor, Trail};
@@ -942,45 +942,8 @@ const SCREEN_CYCLES: f32 = 2.0;
 /// Space between a screen's border and what's drawn inside it.
 const SCREEN_PADDING: f32 = 8.0;
 
-/// The waves beside the Shape knobs are squares as wide as a knob's circle.
-const KNOB_WAVE_SIZE: f32 = 44.0;
-/// The LFO's wave draws its square with a tiny ramp on each edge, like the real one.
+/// The LFO's mini wave draws its square with a tiny ramp on each edge, like the real one.
 const KNOB_WAVE_EDGE: f32 = 0.001;
-/// Space between a knob wave's frame and its line: a small `SCREEN_PADDING`.
-const KNOB_WAVE_PADDING: f32 = 5.0;
-
-/// One cycle of a wave, in a knob-sized square, for beside a Shape knob. Always the same
-/// accent colour as the knob arcs: it shows what the knob is set to, not what's playing.
-/// It's framed like a tiny copy of the oscillator screen, centre line and all. `off`
-/// dims it like an off knob, for when its section is switched off.
-fn knob_wave(ui: &mut egui::Ui, off: bool, wave: impl Fn(f32) -> f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(KNOB_WAVE_SIZE), egui::Sense::hover());
-    let mut painter = ui.painter_at(rect);
-    if off {
-        painter.multiply_opacity(ARC_OFF);
-    }
-    screen_frame(&painter, rect, FAINT);
-    let inner = rect.shrink(KNOB_WAVE_PADDING);
-    painter.line_segment(
-        [inner.left_center(), inner.right_center()],
-        egui::Stroke::new(1.0, GRID),
-    );
-    wave_line(&painter, inner, 1.0, wave, accent(), 2.0);
-}
-
-/// Draw `cycles` cycles of `wave` (phase 0..1 in, -1..1 out) across `rect` as a neon
-/// line `thickness` wide.
-fn wave_line(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    cycles: f32,
-    wave: impl Fn(f32) -> f32,
-    color: egui::Color32,
-    thickness: f32,
-) {
-    neon_line(painter, rect, |x| wave((x * cycles).fract()), color, thickness);
-}
-
 
 /// How far the screen's colour drifts round the wheel as Shape goes from sine to square.
 /// Keep it small so it still reads as the accent. Negative drifts the other way.
