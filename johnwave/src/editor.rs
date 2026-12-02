@@ -284,7 +284,7 @@ impl JohnwaveEditor {
                 });
 
                 panel(ui, "Filters", |ui| {
-                    // F1 and F2 share the panel: the tabs pick whose controls show.
+                    // Filter 1 and Filter 2 share the panel: the tabs pick whose controls show.
                     let tab2 = p.filter_tab.load(Ordering::Relaxed) == FILTER_TAB_2;
                     let filter2_on = p.filter2_on.value();
                     // Which tabs have routes (only the armed source's, in mod mode), for
@@ -341,7 +341,7 @@ impl JohnwaveEditor {
                             },
                         );
                     });
-                    // The type and slope sit under the knobs, then (on F2) PAR: off runs
+                    // The type and slope sit under the knobs, then (on FILT 2) PAR: off runs
                     // Filter 1 into Filter 2, on runs them side by side.
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -908,15 +908,16 @@ pub const FILTER_TAB_2: u8 = 1;
 pub const LFO_TAB_1: u8 = 0;
 pub const LFO_TAB_2: u8 = 1;
 
-/// The Filter panel's `F1  F2` tabs (see `shared::widgets::tabs`). `marks` says which
-/// tabs have routes. F2's label dims while Filter 2 is off.
+/// The Filter panel's `FILT 1  FILT 2` tabs, chip-sized like the LFO's (see
+/// `shared::widgets::chip_tabs`). `marks` says which tabs have routes. FILT 2's label
+/// dims while Filter 2 is off.
 fn filter_tabs(ui: &mut egui::Ui, setting: &AtomicU8, marks: [bool; 2], filter2_on: bool) {
-    crate::widgets::tabs(
+    crate::widgets::chip_tabs(
         ui,
         setting,
         &[
-            Tab { value: FILTER_TAB_1, label: "F1", name: "Filter 1", off: false, marked: marks[0] },
-            Tab { value: FILTER_TAB_2, label: "F2", name: "Filter 2", off: !filter2_on, marked: marks[1] },
+            Tab { value: FILTER_TAB_1, label: "FILT 1", name: "Filter 1", off: false, marked: marks[0] },
+            Tab { value: FILTER_TAB_2, label: "FILT 2", name: "Filter 2", off: !filter2_on, marked: marks[1] },
         ],
     );
 }
