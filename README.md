@@ -1,23 +1,25 @@
 # johnwave
 
-A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https://crates.io/crates/nice-plug) and an egui UI.
+A wave-morphing synth plugin (CLAP + VST3), built in Rust with [nice-plug](https://crates.io/crates/nice-plug). There's also a [reverb](/johnverb/README.md) and a [vocoder](/johncoder/README.md) plugin.
 
 ![synth-image](/johnwave/docs/images/johnwave_1.jpg)
 
 ## Getting started
 
-See the [installation guide](/install.md). The synth has a [user manual](/johnwave/docs/user_manual.md).
+Prebuilt binaries for Mac (Apple Silicon or Intel) are available. See the [installation guide](/install.md).
+
+The synth also has a [user manual](/johnwave/docs/user_manual.md).
 
 ## What's in this repo
 
-| Folder | What it is |
-| --- | --- |
-| `johnwave/` | The synth |
-| `johnverb/` | A companion reverb effect built from the same parts ([README](/johnverb/README.md)) |
+| Folder       | What it is                                                                             |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `johnwave/`  | The synth                                                                              |
+| `johnverb/`  | A companion reverb effect built from the same parts ([README](/johnverb/README.md))    |
 | `johncoder/` | A filter-bank vocoder, also built from the same parts ([README](/johncoder/README.md)) |
-| `shared/` | The UI kit and DSP the plugins share |
-| `xtask/` | The `cargo xtask bundle` build command |
-| `tools/` | Dev helpers, like `chord.py` |
+| `shared/`    | The UI kit and DSP the plugins share                                                   |
+| `xtask/`     | The `cargo xtask bundle` build command                                                 |
+| `tools/`     | Dev helpers, like `chord.py`                                                           |
 
 ## Requirements
 
@@ -43,7 +45,11 @@ This writes the plugin bundles to:
 - `target/bundled/johnwave.vst3`
 - `target/bundled/johnwave.clap`
 
-Leave off `--release` for a faster, unoptimised debug build.
+Leave off `--release` for a faster, unoptimised debug build. For production releases, use `bundle-universal` to compile plugins that run across architectures.
+
+```sh
+cargo xtask bundle-universal -p johnwave -p johnverb -p johncoder --release
+```
 
 ## UI dev loop (standalone)
 
@@ -112,9 +118,8 @@ Then rescan in your DAW.
 
 ## Todo
 
-- update install instructions and document universal build
 - add lfo to reverb
-- missing readouts for some toggles. PAR/SER filter processing, LFO sync... 
+- missing readouts for some toggles. PAR/SER filter processing, LFO sync...
 - show mod adjustments in readout
 - ability to type in param values (with right click?)
 - ability to edit lfo shape while modding
