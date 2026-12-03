@@ -118,6 +118,11 @@ Then rescan in your DAW.
 
 ## Todo
 
+- bugginess in the scope display with Skew
+- adjust the placement of Osc 2's ON control
+- document the noise functionality
+- rename noise knob to "level" or "gain"
+- the osc 2 "fine" knob arc when disabled is darker than other disabled arcs
 - missing readouts for some toggles. PAR/SER filter processing, LFO sync...
 - show mod adjustments in readout
 - ability to type in param values (with right click?)

@@ -14,7 +14,7 @@ use crate::filter::{Filter, FilterSlope, FilterType};
 use crate::lfo::{Lfo, LfoOut};
 use crate::modulation::{self, ModSources, Routes};
 use crate::noise::Noise;
-use crate::osc::MorphOsc;
+use crate::osc::{self, MorphOsc};
 use crate::screen::ScreenWave;
 use crate::unison::{self, MAX_VOICES as MAX_COPIES};
 use nice_plug::prelude::{Smoother, SmoothingStyle};
@@ -83,6 +83,9 @@ pub struct VoiceParams {
     /// The Osc 2 switch: 0 = off, 1 = on, fading in between.
     pub osc2_amount: f32,
     pub osc2_morph: f32,
+    /// Each oscillator's Skew (`osc::MIN_SKEW..=MAX_SKEW`, 0.5 = unbent).
+    pub skew: f32,
+    pub osc2_skew: f32,
     /// Osc 2's tuning relative to osc 1, in semitones (Osc 2 Coarse + Fine).
     pub osc2_pitch_st: f32,
     /// 0 = only osc 1, 1 = only osc 2.
@@ -401,10 +404,12 @@ impl Voice {
         // Fine routes are in cents: 100 cents make a semitone.
         let freq = self.freq * ((p.pitch_st + off.pitch_st + off.fine_ct / 100.0) / 12.0).exp2();
         let morph = (p.morph + off.morph).clamp(0.0, 1.0);
+        let skew = (p.skew + off.skew).clamp(osc::MIN_SKEW, osc::MAX_SKEW);
 
         // Osc 2 is tuned relative to osc 1, so bend, Coarse, Fine and Pitch routes move
         // both together. With the switch fully off it isn't run at all.
         let osc2_on = p.osc2_amount > 0.0;
+        let skew2 = (p.osc2_skew + off.osc2_skew).clamp(osc::MIN_SKEW, osc::MAX_SKEW);
         let (ratio2, morph2, gain1, gain2) = if osc2_on {
             let ratio2 = ((p.osc2_pitch_st + off.osc2_pitch_st) / 12.0).exp2();
             let morph2 = (p.osc2_morph + off.osc2_morph).clamp(0.0, 1.0);
@@ -432,9 +437,9 @@ impl Voice {
             if i == 0 {
                 self.osc1_freq = copy_freq;
             }
-            let mut s = self.osc1[i].next(copy_freq, sample_rate, morph);
+            let mut s = self.osc1[i].next(copy_freq, sample_rate, morph, skew);
             if osc2_on {
-                s = s * gain1 + self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2) * gain2;
+                s = s * gain1 + self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2, skew2) * gain2;
             }
             let (left, right) = p.unison_pan[i];
             sides[0] += s * left;
@@ -479,6 +484,8 @@ impl Voice {
         let amp = self.amp_env.next(&amp_env, sample_rate);
         self.screen = ScreenWave {
             morph,
+            skew,
+            skew2,
             level: amp * velocity,
             morph2,
             ratio2,
@@ -656,6 +663,8 @@ mod tests {
         // Osc 2 off, with its knobs where you'd find them on first switching it on.
         osc2_amount: 0.0,
         osc2_morph: 0.0,
+        skew: osc::CENTER_SKEW,
+        osc2_skew: osc::CENTER_SKEW,
         osc2_pitch_st: 0.07,
         osc_mix: 0.5,
         // No noise.
@@ -1041,6 +1050,26 @@ mod tests {
         // ...and switched on at Mix 0 it's exactly osc 1 too.
         let mix_zero = VoiceParams { osc2_amount: 1.0, osc_mix: 0.0, ..PARAMS };
         assert_eq!(render(&mix_zero), plain);
+    }
+
+    #[test]
+    fn skew_knobs_and_routes_bend_the_wave() {
+        let square = VoiceParams { morph: 1.0, ..PARAMS };
+        let plain = render(&square);
+        let knob = render(&VoiceParams { skew: 0.25, ..square });
+        assert_ne!(knob, plain);
+        // Velocity is 1 here, so a −25% route lands on the same Skew as the knob, once
+        // the velocity has glided in (5 ms). Compare from 10 ms on.
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Velocity, ModDest::Skew, -0.25);
+        let routed = render(&VoiceParams { routes, ..square });
+        let settled = (0.01 * SR) as usize;
+        let gap = routed[settled..].iter().zip(&knob[settled..]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(gap < 1e-3, "routed and knob differ by {gap}");
+        // Osc 2's Skew moves osc 2 only.
+        let osc2 = VoiceParams { osc2_morph: 1.0, ..OSC2_ONLY };
+        assert_eq!(render(&VoiceParams { skew: 0.25, ..osc2 }), render(&osc2));
+        assert_ne!(render(&VoiceParams { osc2_skew: 0.25, ..osc2 }), render(&osc2));
     }
 
     #[test]

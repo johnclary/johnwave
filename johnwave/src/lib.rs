@@ -87,6 +87,10 @@ pub struct SynthParams {
     /// 0 = sine, 33% = triangle, 67% = saw, 100% = square.
     #[id = "morph"]
     pub morph: FloatParam,
+    /// Bends the wave: how much of the cycle its first half takes. 50% = unbent; on the
+    /// square it's pulse width.
+    #[id = "skew"]
+    pub skew: FloatParam,
 
     // The second oscillator. Off by default, so older patches sound the same.
     #[id = "osc2_on"]
@@ -94,6 +98,9 @@ pub struct SynthParams {
     /// Osc 2's wave, like Shape.
     #[id = "osc2_morph"]
     pub osc2_morph: FloatParam,
+    /// Osc 2's Skew.
+    #[id = "osc2_skew"]
+    pub osc2_skew: FloatParam,
     /// Osc 2's tuning against osc 1, in whole semitones.
     #[id = "osc2_coarse"]
     pub osc2_coarse: IntParam,
@@ -443,6 +450,20 @@ fn color_from_text(text: &str) -> Option<f32> {
     Some((sign * number / 100.0).clamp(-1.0, 1.0))
 }
 
+/// An oscillator's Skew knob. Starts at 50%, which leaves the wave unbent, so older
+/// patches sound the same.
+fn skew_param(name: &str) -> FloatParam {
+    FloatParam::new(
+        name,
+        crate::osc::CENTER_SKEW,
+        FloatRange::Linear { min: crate::osc::MIN_SKEW, max: crate::osc::MAX_SKEW },
+    )
+    .with_smoother(SmoothingStyle::Linear(20.0))
+    .with_unit("%")
+    .with_value_to_string(formatters::v2s_f32_percentage(0))
+    .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
 impl Default for SynthParams {
     fn default() -> Self {
         Self {
@@ -454,6 +475,7 @@ impl Default for SynthParams {
                 .with_unit("%")
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
+            skew: skew_param("Skew"),
 
             osc2_on: BoolParam::new("Osc 2", false),
             osc2_morph: FloatParam::new("Osc 2 Shape", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
@@ -461,6 +483,7 @@ impl Default for SynthParams {
                 .with_unit("%")
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
+            osc2_skew: skew_param("Osc 2 Skew"),
             osc2_coarse: IntParam::new("Osc 2 Coarse", 0, IntRange::Linear { min: -36, max: 36 })
                 .with_unit(" st"),
             osc2_fine: FloatParam::new("Osc 2 Fine", 0.0, FloatRange::Linear { min: -100.0, max: 100.0 })
@@ -1055,6 +1078,8 @@ impl Plugin for Johnwave {
                 morph: self.params.morph.smoothed.next(),
                 osc2_amount: self.osc2_fade.next(),
                 osc2_morph: self.params.osc2_morph.smoothed.next(),
+                skew: self.params.skew.smoothed.next(),
+                osc2_skew: self.params.osc2_skew.smoothed.next(),
                 osc2_pitch_st: self.params.osc2_coarse.value() as f32
                     + self.params.osc2_fine.smoothed.next() / 100.0,
                 osc_mix: self.params.osc_mix.smoothed.next(),

@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub struct ScreenWave {
     /// Osc 1's Shape, after modulation (0..1).
     pub morph: f32,
+    /// Each oscillator's Skew, after modulation (`osc::MIN_SKEW..=MAX_SKEW`).
+    pub skew: f32,
+    pub skew2: f32,
     /// How loud the voice is right now (amp envelope × velocity, 0..1).
     pub level: f32,
     /// Osc 2's Shape, after modulation (0..1).
@@ -38,6 +41,8 @@ impl Default for ScreenWave {
     fn default() -> Self {
         Self {
             morph: 0.0,
+            skew: crate::osc::CENTER_SKEW,
+            skew2: crate::osc::CENTER_SKEW,
             level: 0.0,
             morph2: 0.0,
             ratio2: 1.0,
@@ -59,13 +64,13 @@ impl ScreenWave {
 
     /// Osc 1 at `x` cycles of osc 1 from the left edge, at full size (-1..1).
     pub fn osc1(&self, x: f32) -> f32 {
-        crate::osc::shape(x.fract(), 0.0, self.morph)
+        crate::osc::shape(x.fract(), 0.0, self.morph, self.skew)
     }
 
     /// Osc 2 at the same point. It's tuned against osc 1, so an octave up fits twice
     /// as many cycles in.
     pub fn osc2(&self, x: f32) -> f32 {
-        crate::osc::shape((x * self.ratio2).fract(), 0.0, self.morph2)
+        crate::osc::shape((x * self.ratio2).fract(), 0.0, self.morph2, self.skew2)
     }
 
     /// The two added up the way the voice adds them, at the voice's level. Kept within
@@ -98,6 +103,8 @@ pub struct SharedScreen {
     morph: AtomicF32,
     level: AtomicF32,
     morph2: AtomicF32,
+    skew: AtomicF32,
+    skew2: AtomicF32,
     ratio2: AtomicF32,
     gain1: AtomicF32,
     gain2: AtomicF32,
@@ -116,6 +123,8 @@ impl Default for SharedScreen {
             morph: AtomicF32::new(f32::NAN),
             level: AtomicF32::new(w.level),
             morph2: AtomicF32::new(w.morph2),
+            skew: AtomicF32::new(w.skew),
+            skew2: AtomicF32::new(w.skew2),
             ratio2: AtomicF32::new(w.ratio2),
             gain1: AtomicF32::new(w.gain1),
             gain2: AtomicF32::new(w.gain2),
@@ -138,6 +147,8 @@ impl SharedScreen {
         // Shape last: the window checks it first, so the others are already in place.
         self.level.store(w.level, Ordering::Relaxed);
         self.morph2.store(w.morph2, Ordering::Relaxed);
+        self.skew.store(w.skew, Ordering::Relaxed);
+        self.skew2.store(w.skew2, Ordering::Relaxed);
         self.ratio2.store(w.ratio2, Ordering::Relaxed);
         self.gain1.store(w.gain1, Ordering::Relaxed);
         self.gain2.store(w.gain2, Ordering::Relaxed);
@@ -158,6 +169,8 @@ impl SharedScreen {
             morph,
             level: self.level.load(Ordering::Relaxed),
             morph2: self.morph2.load(Ordering::Relaxed),
+            skew: self.skew.load(Ordering::Relaxed),
+            skew2: self.skew2.load(Ordering::Relaxed),
             ratio2: self.ratio2.load(Ordering::Relaxed),
             gain1: self.gain1.load(Ordering::Relaxed),
             gain2: self.gain2.load(Ordering::Relaxed),
@@ -308,6 +321,8 @@ mod tests {
             morph: 0.3,
             level: 0.8,
             morph2: 0.6,
+            skew: 0.3,
+            skew2: 0.8,
             ratio2: 2.0,
             gain1: 0.7,
             gain2: 0.7,

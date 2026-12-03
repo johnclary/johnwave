@@ -12,6 +12,7 @@
 //!
 //! Every destination has its own unit, which is what a route's amount means:
 //! - Morph, Osc 2 Morph: morph units (1.0 = the whole sine → square range)
+//! - Skew, Osc 2 Skew: skew units (0.1 = 10% of the cycle, 0.9 = the whole 5–95% range)
 //! - Osc Mix: mix units (1.0 = the whole osc 1 → osc 2 range)
 //! - Cutoff: octaves (+1 doubles the cutoff, −1 halves it)
 //! - Resonance: resonance units (1.0 = the whole 0–100% range)
@@ -76,6 +77,8 @@ impl Source for ModSource {
 pub enum ModDest {
     Morph,
     Osc2Morph,
+    Skew,
+    Osc2Skew,
     Osc2Pitch,
     OscMix,
     UnisonDetune,
@@ -104,6 +107,8 @@ impl Dest for ModDest {
         match self {
             ModDest::Morph => 1.0,
             ModDest::Osc2Morph => 1.0,
+            // The whole knob range.
+            ModDest::Skew | ModDest::Osc2Skew => crate::osc::MAX_SKEW - crate::osc::MIN_SKEW,
             // The same reach as the Osc 2 Coarse knob.
             ModDest::Osc2Pitch => 36.0,
             ModDest::OscMix => 1.0,
@@ -135,6 +140,8 @@ impl Dest for ModDest {
         match self {
             ModDest::Morph
             | ModDest::Osc2Morph
+            | ModDest::Skew
+            | ModDest::Osc2Skew
             | ModDest::OscMix
             | ModDest::Resonance
             | ModDest::Drive
@@ -219,6 +226,11 @@ pub enum SlotDest {
     #[id = "shape2"]
     #[name = "Shape 2"]
     Shape2,
+    #[id = "skew"]
+    Skew,
+    #[id = "skew2"]
+    #[name = "Skew 2"]
+    Skew2,
     #[id = "osc_mix"]
     #[name = "Osc Mix"]
     OscMix,
@@ -283,6 +295,8 @@ impl SlotDest {
         match dest {
             ModDest::Morph => SlotDest::Shape,
             ModDest::Osc2Morph => SlotDest::Shape2,
+            ModDest::Skew => SlotDest::Skew,
+            ModDest::Osc2Skew => SlotDest::Skew2,
             ModDest::Osc2Pitch => SlotDest::Pitch2,
             ModDest::OscMix => SlotDest::OscMix,
             ModDest::UnisonDetune => SlotDest::Detune,
@@ -313,6 +327,8 @@ impl SlotDest {
             SlotDest::Off => None,
             SlotDest::Shape => Some(ModDest::Morph),
             SlotDest::Shape2 => Some(ModDest::Osc2Morph),
+            SlotDest::Skew => Some(ModDest::Skew),
+            SlotDest::Skew2 => Some(ModDest::Osc2Skew),
             SlotDest::OscMix => Some(ModDest::OscMix),
             SlotDest::Cutoff => Some(ModDest::Cutoff),
             SlotDest::Resonance => Some(ModDest::Resonance),
@@ -441,6 +457,8 @@ impl ModSources {
 pub struct ModOffsets {
     pub morph: f32,
     pub osc2_morph: f32,
+    pub skew: f32,
+    pub osc2_skew: f32,
     pub osc2_pitch_st: f32,
     pub osc_mix: f32,
     pub unison_detune_ct: f32,
@@ -469,6 +487,8 @@ impl ModOffsets {
         match dest {
             ModDest::Morph => self.morph += value,
             ModDest::Osc2Morph => self.osc2_morph += value,
+            ModDest::Skew => self.skew += value,
+            ModDest::Osc2Skew => self.osc2_skew += value,
             ModDest::Osc2Pitch => self.osc2_pitch_st += value,
             ModDest::OscMix => self.osc_mix += value,
             ModDest::UnisonDetune => self.unison_detune_ct += value,

@@ -188,12 +188,29 @@ pub fn row_toggle(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: &Pa
 
 /// A small muted label naming a part of a panel, like "LFO" inside Modulation.
 pub fn sub_label(ui: &mut egui::Ui, text: &str) {
+    sub_label_with(ui, text, |_| {});
+}
+
+/// A `sub_label` with controls after it on the same line, like Osc 2's ON switch.
+/// The controls are centred on the label's line but take no room of their own: a chip
+/// is a little taller than the label and spills into the space around it, so the panel
+/// is as tall as with a plain `sub_label`.
+pub fn sub_label_with(ui: &mut egui::Ui, text: &str, extra: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(6.0);
-    ui.label(
-        egui::RichText::new(text.to_uppercase())
-            .size(PANEL_TITLE_SIZE - 1.0)
-            .color(PANEL_GRAY),
+    let label = ui
+        .label(
+            egui::RichText::new(text.to_uppercase())
+                .size(PANEL_TITLE_SIZE - 1.0)
+                .color(PANEL_GRAY),
+        )
+        .rect;
+    let height = ui.spacing().interact_size.y;
+    let space = egui::Rect::from_min_max(
+        egui::pos2(label.right() + 6.0, label.center().y - height / 2.0),
+        egui::pos2(ui.max_rect().right(), label.center().y + height / 2.0),
     );
+    let builder = egui::UiBuilder::new().max_rect(space).layout(egui::Layout::left_to_right(egui::Align::Center));
+    extra(&mut ui.new_child(builder));
     ui.add_space(2.0);
 }
 
@@ -338,7 +355,7 @@ pub fn tabs(ui: &mut egui::Ui, setting: &AtomicU8, tabs: &[Tab]) {
     tab_row(ui, setting, tabs, true);
 }
 
-/// `tabs`, but each the size of a toggle chip (like DUAL or ON), for tabs that sit in
+/// `tabs`, but each the size of a toggle chip (like ON), for tabs that sit in
 /// a row of their own rather than squeezed in beside other controls.
 pub fn chip_tabs(ui: &mut egui::Ui, setting: &AtomicU8, tabs: &[Tab]) {
     tab_row(ui, setting, tabs, false);

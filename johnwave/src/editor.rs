@@ -30,6 +30,10 @@ pub const WIDTH: f64 = (2.0 * MARGIN_X + LEFT_COLUMN_WIDTH + MIDDLE_COLUMN_WIDTH
 /// panels grow, this needs measuring again.
 pub const HEIGHT: f64 = 481.0;
 
+/// How far the Skew knob turns, in its own units: a route's amount over this is the
+/// share of the knob's sweep.
+const SKEW_SPAN: f32 = crate::osc::MAX_SKEW - crate::osc::MIN_SKEW;
+
 pub fn default_state() -> Arc<EguiEditorState> {
     EguiEditorState::from_size(LogicalSize::new(WIDTH, HEIGHT), 1.0)
 }
@@ -248,12 +252,19 @@ impl JohnwaveEditor {
                 panel(ui, "Oscillators", |ui| {
                     sub_label(ui, "Osc 1");
                     knob_row(ui, |ui| {
-                        let morph = p.morph.value();
-                        knob_wave(ui, false, |phase| crate::osc::shape(phase, 0.0, morph));
+                        let (morph, skew) = (p.morph.value(), p.skew.value());
+                        knob_wave(ui, false, |phase| crate::osc::shape(phase, 0.0, morph, skew));
                         ui.add(Knob::new(&p.morph, &setter, "Shape").mod_target(mod_target(armed, &p.mod_slots,
                             &routes,
                             ModDest::Morph,
                             |offset| p.morph.modulated_normalized_value() + offset,
+                        )));
+                        // Skew routes are in the knob's own units, and it spans
+                        // MAX_SKEW − MIN_SKEW (0.9).
+                        ui.add(Knob::new(&p.skew, &setter, "Skew").mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::Skew,
+                            |offset| p.skew.modulated_normalized_value() + offset / SKEW_SPAN,
                         )));
                         // Pitch routes show here. Its range is 48 semitones (−24..+24), so
                         // one semitone is 1/48 of the way round.
@@ -268,20 +279,22 @@ impl JohnwaveEditor {
                             ModDest::Fine,
                             |offset| p.fine.modulated_normalized_value() + offset / 200.0,
                         )));
-                        // DUAL switches Osc 2 on. It ends osc 1's row, so both rows' knobs
-                        // line up.
-                        row_toggle(ui, "DUAL", &p.osc2_on, &setter);
                     });
-                    // Osc 2's knobs grey out while DUAL is off.
+                    // Osc 2's ON switch sits by its label. Its knobs grey out while it's off.
                     let osc2_on = p.osc2_on.value();
-                    sub_label(ui, "Osc 2");
+                    sub_label_with(ui, "Osc 2", |ui| toggle_button(ui, "ON", &p.osc2_on, &setter));
                     knob_row(ui, |ui| {
-                        let morph2 = p.osc2_morph.value();
-                        knob_wave(ui, !osc2_on, |phase| crate::osc::shape(phase, 0.0, morph2));
+                        let (morph2, skew2) = (p.osc2_morph.value(), p.osc2_skew.value());
+                        knob_wave(ui, !osc2_on, |phase| crate::osc::shape(phase, 0.0, morph2, skew2));
                         ui.add(Knob::new(&p.osc2_morph, &setter, "Shape").mod_target(mod_target(armed, &p.mod_slots,
                             &routes,
                             ModDest::Osc2Morph,
                             |offset| p.osc2_morph.modulated_normalized_value() + offset,
+                        )).off(!osc2_on));
+                        ui.add(Knob::new(&p.osc2_skew, &setter, "Skew").mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::Osc2Skew,
+                            |offset| p.osc2_skew.modulated_normalized_value() + offset / SKEW_SPAN,
                         )).off(!osc2_on));
                         // Pitch 2 routes show here. The range is 72 semitones (−36..+36).
                         ui.add(
