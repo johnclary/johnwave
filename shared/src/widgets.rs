@@ -89,8 +89,9 @@ pub fn panel_with<R>(
     };
     let inner = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         // As wide as its column, so a column's panels line up on both sides. And never
-        // narrower than the title plus its gap and the corners.
-        let title_width = title_size.x + 2.0 * (PANEL_TITLE_PADDING + PANEL_RADIUS);
+        // narrower than the title plus its gap and the corners. That's the outline's
+        // width, and this is the width inside the side padding, so take the padding off.
+        let title_width = title_size.x + 2.0 * (PANEL_TITLE_PADDING + PANEL_RADIUS) - 2.0 * sides;
         ui.set_min_width(ui.available_width().max(title_width));
         contents(ui)
     });

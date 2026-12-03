@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod editor;
 mod env;
 mod modulation;
+mod noise;
 mod notes;
 mod osc;
 mod screen;
@@ -102,6 +103,14 @@ pub struct SynthParams {
     /// The blend: 0 = only osc 1, 100% = only osc 2.
     #[id = "osc_mix"]
     pub osc_mix: FloatParam,
+
+    // The noise source (see `noise.rs`). At 0 it's off, so older patches sound the same.
+    /// How loud the noise is, mixed in after the oscillators.
+    #[id = "noise"]
+    pub noise: FloatParam,
+    /// The noise's tone: −1 = dark, 0 = white, 1 = bright.
+    #[id = "noise_color"]
+    pub noise_color: FloatParam,
 
     // Unison (see `unison.rs`).
     /// The on/off switch. While off, each note plays one copy, whatever Voices says.
@@ -405,6 +414,35 @@ fn porta_param() -> FloatParam {
     }))
 }
 
+/// The Noise Color knob's text: "Dark 40%", "White", "Bright 75%".
+fn color_text(color: f32) -> String {
+    let percent = (color.abs() * 100.0).round();
+    if percent == 0.0 {
+        "White".into()
+    } else if color < 0.0 {
+        format!("Dark {percent:.0}%")
+    } else {
+        format!("Bright {percent:.0}%")
+    }
+}
+
+/// Reads what `color_text` writes, or a plain number in % (negative = dark).
+fn color_from_text(text: &str) -> Option<f32> {
+    let text = text.trim().to_lowercase();
+    if text == "white" {
+        return Some(0.0);
+    }
+    let (sign, rest) = if let Some(rest) = text.strip_prefix("dark") {
+        (-1.0, rest)
+    } else if let Some(rest) = text.strip_prefix("bright") {
+        (1.0, rest)
+    } else {
+        (1.0, text.as_str())
+    };
+    let number: f32 = rest.trim().trim_end_matches('%').trim().parse().ok()?;
+    Some((sign * number / 100.0).clamp(-1.0, 1.0))
+}
+
 impl Default for SynthParams {
     fn default() -> Self {
         Self {
@@ -434,6 +472,16 @@ impl Default for SynthParams {
                 .with_unit("%")
                 .with_value_to_string(formatters::v2s_f32_percentage(0))
                 .with_string_to_value(formatters::s2v_f32_percentage()),
+
+            noise: FloatParam::new("Noise", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+            noise_color: FloatParam::new("Noise Color", 0.0, FloatRange::Linear { min: -1.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_value_to_string(Arc::new(color_text))
+                .with_string_to_value(Arc::new(color_from_text)),
 
             // Off by default, so a new instance sounds the same as before. Voices starts
             // at 3, so switching Unison on does something straight away (like Crush).
@@ -1010,6 +1058,8 @@ impl Plugin for Johnwave {
                 osc2_pitch_st: self.params.osc2_coarse.value() as f32
                     + self.params.osc2_fine.smoothed.next() / 100.0,
                 osc_mix: self.params.osc_mix.smoothed.next(),
+                noise: self.params.noise.smoothed.next(),
+                noise_color: self.params.noise_color.smoothed.next(),
                 unison_voices,
                 unison_detune_ct: self.params.unison_detune.smoothed.next(),
                 unison_pan: unison::pans(unison_voices, self.params.unison_width.smoothed.next()),

@@ -26,6 +26,8 @@
 //! - Bits (crusher bit depth): bits
 //! - Steps (crusher stairs per cycle): octaves (+1 doubles the steps, −1 halves them)
 //! - Mix (crusher blend): mix units (1.0 = the whole 0–100% range)
+//! - Noise (noise level): level units (1.0 = the whole 0–100% range)
+//! - Color (noise tilt): color units (2.0 = the whole dark → bright range)
 //!
 //! As with every knob, a positive amount turns it clockwise. For Bits and Steps that
 //! means cleaner, so a negative amount is what adds crush.
@@ -93,6 +95,8 @@ pub enum ModDest {
     CrushBits,
     CrushSteps,
     CrushMix,
+    Noise,
+    NoiseColor,
 }
 
 impl Dest for ModDest {
@@ -120,6 +124,9 @@ impl Dest for ModDest {
             // From the top (256) to the bottom (2) is 7 halvings.
             ModDest::CrushSteps => (crate::crush::MAX_STEPS / crate::crush::MIN_STEPS).log2(),
             ModDest::CrushMix => 1.0,
+            ModDest::Noise => 1.0,
+            // From fully dark to fully bright.
+            ModDest::NoiseColor => 2.0,
         }
     }
 
@@ -134,6 +141,8 @@ impl Dest for ModDest {
             | ModDest::Resonance2
             | ModDest::Drive2
             | ModDest::CrushMix
+            | ModDest::Noise
+            | ModDest::NoiseColor
             | ModDest::AmpSustain => {
                 format!("{:+.0}%", value * 100.0)
             }
@@ -261,6 +270,11 @@ pub enum SlotDest {
     AmpRelease,
     #[id = "porta"]
     Porta,
+    #[id = "noise"]
+    Noise,
+    #[id = "noise_color"]
+    #[name = "Noise Color"]
+    NoiseColor,
 }
 
 impl SlotDest {
@@ -288,6 +302,8 @@ impl SlotDest {
             ModDest::CrushBits => SlotDest::CrushBits,
             ModDest::CrushSteps => SlotDest::CrushSteps,
             ModDest::CrushMix => SlotDest::CrushMix,
+            ModDest::Noise => SlotDest::Noise,
+            ModDest::NoiseColor => SlotDest::NoiseColor,
         }
     }
 
@@ -316,6 +332,8 @@ impl SlotDest {
             SlotDest::AmpSustain => Some(ModDest::AmpSustain),
             SlotDest::AmpRelease => Some(ModDest::AmpRelease),
             SlotDest::Porta => Some(ModDest::Porta),
+            SlotDest::Noise => Some(ModDest::Noise),
+            SlotDest::NoiseColor => Some(ModDest::NoiseColor),
         }
     }
 }
@@ -442,6 +460,8 @@ pub struct ModOffsets {
     pub crush_bits: f32,
     pub crush_steps_oct: f32,
     pub crush_mix: f32,
+    pub noise: f32,
+    pub noise_color: f32,
 }
 
 impl ModOffsets {
@@ -468,6 +488,8 @@ impl ModOffsets {
             ModDest::CrushBits => self.crush_bits += value,
             ModDest::CrushSteps => self.crush_steps_oct += value,
             ModDest::CrushMix => self.crush_mix += value,
+            ModDest::Noise => self.noise += value,
+            ModDest::NoiseColor => self.noise_color += value,
         }
     }
 }

@@ -23,9 +23,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 /// Window size in points. On a Retina screen egui draws at twice this many pixels.
-/// The width is just what the three columns need, so the right one ends at the edge.
-pub const WIDTH: f64 =
-    (2.0 * MARGIN_X + LEFT_COLUMN_WIDTH + MIDDLE_COLUMN_WIDTH + RIGHT_COLUMN_WIDTH + 2.0 * COLUMN_GAP) as f64;
+/// The width is just what the columns need, so the right side ends at the edge.
+pub const WIDTH: f64 = (2.0 * MARGIN_X + LEFT_COLUMN_WIDTH + MIDDLE_COLUMN_WIDTH + RIGHT_WIDTH + 2.0 * COLUMN_GAP) as f64;
 /// Just tall enough for the tallest column (the left one, ending with the filter), with
 /// the same 12-point margin at the bottom as at the top. Measured in the window: if the
 /// panels grow, this needs measuring again.
@@ -458,8 +457,9 @@ impl JohnwaveEditor {
                 bottoms[1] = ui.min_rect().bottom() - mod_env_gap - above_line - below_line;
             });
 
-            // Right column: the scope, then the effects-ish extras.
-            column(ui, RIGHT_COLUMN_WIDTH, |ui| {
+            // The right side: the Scope across the top, then two columns under it (Unison
+            // and Crush, then Noise).
+            column(ui, RIGHT_WIDTH, |ui| {
                 // The screen sits in a panel of its own, with a tight bezel, like a
                 // monitor in its housing, and the WAVE | FREQ switch under it.
                 let title_height = panel_title(ui, "Scope").size().y;
@@ -476,56 +476,95 @@ impl JohnwaveEditor {
                     view_switch(ui, &p.screen_view, &[(SCREEN_VIEW_WAVE, "WAVE"), (SCREEN_VIEW_FREQ, "FREQ")]);
                 });
 
-                panel(ui, "Unison", |ui| {
-                    // The knobs grey out while Unison is switched off.
-                    let unison_on = p.unison_on.value();
-                    knob_row(ui, |ui| {
-                        ui.add_enabled(unison_on, Knob::new(&p.unison_voices, &setter, "Voices"));
-                        // Detune and Width do nothing with a single voice.
-                        let spread = unison_on && p.unison_voices.value() > 1;
-                        // Detune routes are in cents, on a skewed knob.
-                        ui.add(Knob::new(&p.unison_detune, &setter, "Detune").mod_target(mod_target(armed, &p.mod_slots,
-                            &routes,
-                            ModDest::UnisonDetune,
-                            |offset| {
-                                p.unison_detune
-                                    .preview_normalized(p.unison_detune.modulated_plain_value() + offset)
-                            },
-                        )).off(!spread));
-                        ui.add_enabled(spread, Knob::new(&p.unison_width, &setter, "Width"));
-                        row_toggle(ui, "ON", &p.unison_on, &setter);
-                    });
-                });
+                let mut lowest = 0.0_f32;
+                // How tall a row of knobs is (measured on Unison's), so the Noise
+                // knobs can be spaced out evenly beside Unison and Crush.
+                let mut knob_height = 0.0_f32;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+                    column(ui, THIRD_COLUMN_WIDTH, |ui| {
+                        panel(ui, "Unison", |ui| {
+                            // The knobs grey out while Unison is switched off.
+                            let unison_on = p.unison_on.value();
+                            let row_top = ui.cursor().top();
+                            knob_row(ui, |ui| {
+                                ui.add_enabled(unison_on, Knob::new(&p.unison_voices, &setter, "Voices"));
+                                // Detune and Width do nothing with a single voice.
+                                let spread = unison_on && p.unison_voices.value() > 1;
+                                // Detune routes are in cents, on a skewed knob.
+                                ui.add(Knob::new(&p.unison_detune, &setter, "Detune").mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::UnisonDetune,
+                                    |offset| {
+                                        p.unison_detune
+                                            .preview_normalized(p.unison_detune.modulated_plain_value() + offset)
+                                    },
+                                )).off(!spread));
+                                ui.add_enabled(spread, Knob::new(&p.unison_width, &setter, "Width"));
+                                row_toggle(ui, "ON", &p.unison_on, &setter);
+                            });
+                            knob_height = ui.min_rect().bottom() - row_top;
+                        });
 
-                panel(ui, "Crush", |ui| {
-                    // The knobs grey out while Crush is switched off.
-                    let crush_on = p.crush_on.value();
-                    knob_row(ui, |ui| {
-                        // Bits is a straight line from 1 to 16, so one bit is 1/15 of the way.
-                        ui.add(Knob::new(&p.crush_bits, &setter, "Bits").mod_target(mod_target(armed, &p.mod_slots,
-                            &routes,
-                            ModDest::CrushBits,
-                            |offset| p.crush_bits.modulated_normalized_value() + offset / 15.0,
-                        )).off(!crush_on));
-                        // Steps routes are in octaves, like Cutoff.
-                        ui.add(Knob::new(&p.crush_steps, &setter, "Steps").mod_target(mod_target(armed, &p.mod_slots,
-                            &routes,
-                            ModDest::CrushSteps,
-                            |offset| {
-                                let steps = p.crush_steps.modulated_plain_value() * offset.exp2();
-                                p.crush_steps.preview_normalized(steps)
-                            },
-                        )).off(!crush_on));
-                        ui.add(Knob::new(&p.crush_mix, &setter, "Mix").mod_target(mod_target(armed, &p.mod_slots,
-                            &routes,
-                            ModDest::CrushMix,
-                            |offset| p.crush_mix.modulated_normalized_value() + offset,
-                        )).off(!crush_on));
-                        row_toggle(ui, "ON", &p.crush_on, &setter);
+                        panel(ui, "Crush", |ui| {
+                            // The knobs grey out while Crush is switched off.
+                            let crush_on = p.crush_on.value();
+                            knob_row(ui, |ui| {
+                                // Bits is a straight line from 1 to 16, so one bit is 1/15 of the way.
+                                ui.add(Knob::new(&p.crush_bits, &setter, "Bits").mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::CrushBits,
+                                    |offset| p.crush_bits.modulated_normalized_value() + offset / 15.0,
+                                )).off(!crush_on));
+                                // Steps routes are in octaves, like Cutoff.
+                                ui.add(Knob::new(&p.crush_steps, &setter, "Steps").mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::CrushSteps,
+                                    |offset| {
+                                        let steps = p.crush_steps.modulated_plain_value() * offset.exp2();
+                                        p.crush_steps.preview_normalized(steps)
+                                    },
+                                )).off(!crush_on));
+                                ui.add(Knob::new(&p.crush_mix, &setter, "Mix").mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::CrushMix,
+                                    |offset| p.crush_mix.modulated_normalized_value() + offset,
+                                )).off(!crush_on));
+                                row_toggle(ui, "ON", &p.crush_on, &setter);
+                            });
+                        });
+                        lowest = lowest.max(ui.min_rect().bottom());
+                    });
+                    column(ui, FOURTH_COLUMN_WIDTH, |ui| {
+                        // Noise and Color stacked, the panel ending level with Crush
+                        // (the third column's bottom, `lowest` so far), and the spare
+                        // height shared out evenly above, between and below them.
+                        panel(ui, "Noise", |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                let room = lowest - PANEL_PADDING_BOTTOM - ui.cursor().top();
+                                let gap = ((room - 2.0 * knob_height) / 3.0).max(0.0);
+                                ui.add_space(gap);
+                                ui.add(Knob::new(&p.noise, &setter, "Noise").mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::Noise,
+                                    |offset| p.noise.modulated_normalized_value() + offset,
+                                )));
+                                ui.add_space(gap);
+                                // Color's range is 2 wide (−1..1), so one unit is half the way round.
+                                ui.add(Knob::new(&p.noise_color, &setter, "Color").bipolar().mod_target(mod_target(armed, &p.mod_slots,
+                                    &routes,
+                                    ModDest::NoiseColor,
+                                    |offset| p.noise_color.modulated_normalized_value() + offset / 2.0,
+                                )));
+                                ui.add_space(gap);
+                            });
+                        });
+                        lowest = lowest.max(ui.min_rect().bottom());
                     });
                 });
-                // Without the screen's extra height.
-                bottoms[2] = ui.min_rect().bottom() - scope_extra;
+                // The lower of the two, without the screen's extra height.
+                bottoms[2] = lowest - scope_extra;
             });
         });
         ui.ctx().data_mut(|d| d.insert_temp(bottoms_id, bottoms));
@@ -588,9 +627,9 @@ const MOD_CHIPS: [(SlotSource, &str); 5] = [
     (SlotSource::Random, "RAND"),
 ];
 
-/// The readout box is a flat strip in the header, as wide as the middle and right
-/// columns together, so long mod mode text fits.
-const READOUT_WIDTH: f32 = MIDDLE_COLUMN_WIDTH + COLUMN_GAP + RIGHT_COLUMN_WIDTH;
+/// The readout box is a flat strip in the header, over the middle column and the right
+/// side together, so long mod mode text fits.
+const READOUT_WIDTH: f32 = MIDDLE_COLUMN_WIDTH + COLUMN_GAP + RIGHT_WIDTH;
 const READOUT_HEIGHT: f32 = 30.0;
 
 /// What the oscillators are playing right now, in a wide "screen" under the readout. It
@@ -809,7 +848,7 @@ const SPECTRUM_FILL: f32 = 0.15;
 const SPECTRUM_EDGE: f32 = 0.6;
 
 /// How many points the OUT line is made of. About one per screen point across.
-const OUT_POINTS: usize = 240;
+const OUT_POINTS: usize = RIGHT_WIDTH as usize;
 /// The OUT line's colour, also used for the FREQ view's spectrum. Set to the mod colour
 /// for now; it used to be a soft, cool white: `from_rgb(0xE6, 0xEE, 0xF2)`.
 const OUT_COLOR: egui::Color32 = MOD_COLOR;
@@ -964,12 +1003,16 @@ pub fn neon_color(morph: f32) -> egui::Color32 {
 /// Space around the window's edges, left and right.
 const MARGIN_X: f32 = 16.0;
 
-/// The three columns' widths, and the space between them. The right one is as wide as
-/// the readout above it, so the screen lines up under it.
+/// The columns' widths, and the space between them. The right side is two columns
+/// (Unison and Crush, then Noise) under the Scope, which spans both. The Noise column
+/// is one knob wide, plus the panel's padding.
 const LEFT_COLUMN_WIDTH: f32 = 310.0;
 const MIDDLE_COLUMN_WIDTH: f32 = 290.0;
-const RIGHT_COLUMN_WIDTH: f32 = 240.0;
+const THIRD_COLUMN_WIDTH: f32 = 240.0;
+const FOURTH_COLUMN_WIDTH: f32 = KNOB_SIZE + 2.0 * PANEL_PADDING_X;
 const COLUMN_GAP: f32 = 16.0;
+/// The right side, as wide as the Scope.
+const RIGHT_WIDTH: f32 = THIRD_COLUMN_WIDTH + COLUMN_GAP + FOURTH_COLUMN_WIDTH;
 
 /// How tall the Scope panel is down to the bottom of its screen, outline included. The
 /// row of view chips under the screen adds to this.

@@ -13,6 +13,7 @@ use crate::env::{Adsr, AdsrSettings};
 use crate::filter::{Filter, FilterSlope, FilterType};
 use crate::lfo::{Lfo, LfoOut};
 use crate::modulation::{self, ModSources, Routes};
+use crate::noise::Noise;
 use crate::osc::MorphOsc;
 use crate::screen::ScreenWave;
 use crate::unison::{self, MAX_VOICES as MAX_COPIES};
@@ -86,6 +87,10 @@ pub struct VoiceParams {
     pub osc2_pitch_st: f32,
     /// 0 = only osc 1, 1 = only osc 2.
     pub osc_mix: f32,
+    /// How loud the noise is (0 = off).
+    pub noise: f32,
+    /// The noise's tone: −1 = dark, 0 = white, 1 = bright.
+    pub noise_color: f32,
     /// How many unison copies each voice plays (1 = no unison).
     pub unison_voices: usize,
     /// How far the outer copies are detuned, in cents.
@@ -163,6 +168,8 @@ pub struct Voice {
     osc2: [MorphOsc; MAX_COPIES],
     /// State of a tiny random number generator, for the oscillators' start phases.
     rng: u32,
+    /// The noise source, mixed in after the oscillators.
+    noise: Noise,
     /// One of each filter and one crusher per side: [left, right].
     filter: [Filter; 2],
     filter2: [Filter; 2],
@@ -200,6 +207,7 @@ impl Default for Voice {
             osc1: Default::default(),
             osc2: Default::default(),
             rng: 0x2545_F491, // any non-zero starting value works
+            noise: Noise::default(),
             filter: Default::default(),
             filter2: Default::default(),
             crusher: Default::default(),
@@ -260,6 +268,8 @@ impl Voice {
         // itself keeps running. A legato pitch change doesn't come through here, so it
         // carries on fading, like the envelopes do.
         self.since_start_s = 0.0;
+        // Each voice of a chord gets its own noise (mono notes, all age 0, just carry on).
+        self.noise.stir(age);
     }
 
     /// A random number in 0..1. Mixing in `age` stops a chord's voices all picking the
@@ -432,6 +442,17 @@ impl Voice {
         }
         let unison_level = unison::level(copies);
 
+        // The noise: once per voice, not per unison copy (extra copies of noise would
+        // only make it louder). It goes into both sides the same, before the crusher and
+        // filters, so they and the amp envelope shape it like the oscillators. At 0
+        // (routes included) it isn't run at all.
+        let noise_level = (p.noise + off.noise).clamp(0.0, 1.0);
+        let noise = if noise_level > 0.0 {
+            self.noise.next(p.noise_color + off.noise_color, sample_rate) * noise_level
+        } else {
+            0.0
+        };
+
         // 5. Crush straight after the oscillators, so the filter can smooth its harsh
         // edges, and before the volume envelope, so the grit stays the same as a note
         // fades. The stairs follow osc 1's `freq` (bend and pitch mod included) to stay
@@ -472,7 +493,7 @@ impl Voice {
         // Each side gets its own crusher and filter. Fed the same signal (one copy, or
         // Width at 0) they come out identical.
         for (side, x) in sides.iter_mut().enumerate() {
-            *x *= unison_level;
+            *x = *x * unison_level + noise;
             if let Some((bits, hold, mix)) = crush {
                 let crushed = self.crusher[side].process(*x, bits, hold);
                 *x += (crushed - *x) * mix;
@@ -637,6 +658,9 @@ mod tests {
         osc2_morph: 0.0,
         osc2_pitch_st: 0.07,
         osc_mix: 0.5,
+        // No noise.
+        noise: 0.0,
+        noise_color: 0.0,
         // No unison.
         unison_voices: 1,
         unison_detune_ct: 25.0,
@@ -957,6 +981,42 @@ mod tests {
         routes.add(ModSource::Velocity, ModDest::CrushBits, -13.0);
         let off = VoiceParams { crush_amount: 0.0, crush_bits: 3.0, crush_steps: 4.0, routes, ..sine };
         assert_eq!(render(&off), clean);
+    }
+
+    /// RMS level of a rendered voice.
+    fn loudness(p: &VoiceParams) -> f32 {
+        let out = render(p);
+        (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn noise_at_zero_changes_nothing() {
+        let quiet = VoiceParams { noise: 0.0, noise_color: -0.7, ..PARAMS };
+        assert_eq!(render(&quiet), render(&PARAMS));
+    }
+
+    #[test]
+    fn noise_plays_on_its_own_and_color_darkens_it() {
+        // The same patch with and without noise, through an open filter.
+        let sine = VoiceParams { morph: 0.0, ..PARAMS };
+        let with_noise = VoiceParams { noise: 1.0, ..sine };
+        assert!(loudness(&with_noise) > loudness(&sine) * 1.2);
+        // Noise is much brighter than a low sine, and the dark end tames it.
+        let white = brightness(&with_noise);
+        let dark = brightness(&VoiceParams { noise_color: -1.0, ..with_noise });
+        let bright = brightness(&VoiceParams { noise_color: 1.0, ..with_noise });
+        assert!(white > brightness(&sine) * 5.0, "white {white}");
+        assert!(dark < white * 0.5, "dark {dark} vs white {white}");
+        assert!(bright > white, "bright {bright} vs white {white}");
+    }
+
+    #[test]
+    fn modulation_can_bring_in_the_noise_from_off() {
+        let sine = VoiceParams { morph: 0.0, ..PARAMS };
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Velocity, ModDest::Noise, 1.0);
+        let routed = brightness(&VoiceParams { routes, ..sine });
+        assert!(routed > brightness(&sine) * 5.0);
     }
 
     /// Osc 2 on at full Mix, so only osc 2 is heard. Both oscillators are sines.
