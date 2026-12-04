@@ -107,6 +107,10 @@ pub struct SynthParams {
     /// Osc 2's tuning against osc 1, in cents.
     #[id = "osc2_fine"]
     pub osc2_fine: FloatParam,
+    /// Hard sync: osc 2 starts its cycle over each time osc 1 does, so it plays at osc
+    /// 1's pitch and its own tuning changes its tone instead.
+    #[id = "osc2_sync"]
+    pub osc2_sync: BoolParam,
     /// The blend: 0 = only osc 1, 100% = only osc 2.
     #[id = "osc_mix"]
     pub osc_mix: FloatParam,
@@ -490,6 +494,7 @@ impl Default for SynthParams {
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit(" ct")
                 .with_value_to_string(Arc::new(|ct| format!("{ct:+.0}"))),
+            osc2_sync: BoolParam::new("Osc 2 Sync", false),
             osc_mix: FloatParam::new("Osc Mix", 0.5, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -1082,6 +1087,7 @@ impl Plugin for Johnwave {
                 osc2_skew: self.params.osc2_skew.smoothed.next(),
                 osc2_pitch_st: self.params.osc2_coarse.value() as f32
                     + self.params.osc2_fine.smoothed.next() / 100.0,
+                osc2_sync: self.params.osc2_sync.value(),
                 osc_mix: self.params.osc_mix.smoothed.next(),
                 noise: self.params.noise.smoothed.next(),
                 noise_color: self.params.noise_color.smoothed.next(),

@@ -288,9 +288,13 @@ impl JohnwaveEditor {
                             |offset| p.fine.modulated_normalized_value() + offset / 200.0,
                         )));
                     });
-                    // Osc 2's ON switch sits by its label. Its knobs grey out while it's off.
+                    // Osc 2's ON switch sits by its label, with SYNC beside it. Its knobs
+                    // and SYNC grey out while it's off.
                     let osc2_on = p.osc2_on.value();
-                    sub_label_with(ui, "Osc 2", |ui| toggle_button(ui, "ON", &p.osc2_on, &setter));
+                    sub_label_with(ui, "Osc 2", |ui| {
+                        toggle_button(ui, "ON", &p.osc2_on, &setter);
+                        ui.add_enabled_ui(osc2_on, |ui| toggle_button(ui, "SYNC", &p.osc2_sync, &setter));
+                    });
                     knob_row(ui, |ui| {
                         let (morph2, skew2) = (p.osc2_morph.value(), p.osc2_skew.value());
                         knob_wave(ui, !osc2_on, |phase| crate::osc::shape(phase, 0.0, morph2, skew2));

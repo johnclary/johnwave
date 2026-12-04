@@ -88,6 +88,8 @@ pub struct VoiceParams {
     pub osc2_skew: f32,
     /// Osc 2's tuning relative to osc 1, in semitones (Osc 2 Coarse + Fine).
     pub osc2_pitch_st: f32,
+    /// Hard sync: osc 2 starts its cycle over each time osc 1 does.
+    pub osc2_sync: bool,
     /// 0 = only osc 1, 1 = only osc 2.
     pub osc_mix: f32,
     /// How loud the noise is (0 = off).
@@ -437,9 +439,13 @@ impl Voice {
             if i == 0 {
                 self.osc1_freq = copy_freq;
             }
-            let mut s = self.osc1[i].next(copy_freq, sample_rate, morph, skew);
+            let (mut s, wrapped) = self.osc1[i].next(copy_freq, sample_rate, morph, skew, None);
             if osc2_on {
-                s = s * gain1 + self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2, skew2) * gain2;
+                // With Sync on, each copy's osc 2 follows that copy's osc 1, so the
+                // unison detune still spreads the copies apart.
+                let sync = if p.osc2_sync { wrapped } else { None };
+                let (s2, _) = self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2, skew2, sync);
+                s = s * gain1 + s2 * gain2;
             }
             let (left, right) = p.unison_pan[i];
             sides[0] += s * left;
@@ -666,6 +672,7 @@ mod tests {
         skew: osc::CENTER_SKEW,
         osc2_skew: osc::CENTER_SKEW,
         osc2_pitch_st: 0.07,
+        osc2_sync: false,
         osc_mix: 0.5,
         // No noise.
         noise: 0.0,
@@ -1093,6 +1100,34 @@ mod tests {
         routes.add(ModSource::Velocity, ModDest::Osc2Fine, 100.0);
         let fine = measured_freq(&VoiceParams { osc2_pitch_st: 11.0, routes, ..OSC2_ONLY });
         assert!(near(fine, 440.0), "{fine}");
+    }
+
+    #[test]
+    fn sync_puts_osc2_at_osc1s_pitch() {
+        // How strong `hz` is in the second half of a one-second note.
+        fn strength(p: &VoiceParams, hz: f32) -> f32 {
+            let mut v = Voice::default();
+            v.start(57, 1.0, 1, SR, None);
+            let out: Vec<f32> = (0..SR as usize).map(|_| v.next(p, SR).0).collect();
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, x) in out[out.len() / 2..].iter().enumerate() {
+                let angle = std::f32::consts::TAU * hz * i as f32 / SR;
+                re += x * angle.cos();
+                im += x * angle.sin();
+            }
+            (re * re + im * im).sqrt()
+        }
+        // Osc 1 plays A3 (220 Hz) and osc 2 a fifth above (329.6 Hz). Free, osc 2 is
+        // heard at its own pitch. Synced, its wave repeats at 220 Hz, and 329.6 Hz isn't
+        // part of that (it isn't a whole multiple of 220).
+        let free = VoiceParams { osc2_pitch_st: 7.0, ..OSC2_ONLY };
+        let synced = VoiceParams { osc2_sync: true, ..free };
+        let fifth = 220.0 * (7.0_f32 / 12.0).exp2();
+        assert!(strength(&free, fifth) > strength(&free, 220.0) * 20.0);
+        assert!(strength(&synced, 220.0) > strength(&synced, fifth) * 20.0);
+        // Osc 1 on its own doesn't change at all.
+        let osc1_only = |sync| render(&VoiceParams { osc_mix: 0.0, osc2_sync: sync, ..free });
+        assert_eq!(osc1_only(true), osc1_only(false));
     }
 
     #[test]

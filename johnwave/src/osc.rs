@@ -31,11 +31,14 @@ pub const CENTER_SKEW: f32 = 0.5;
 pub struct MorphOsc {
     /// Position in the current cycle, always in `[0, 1)`.
     phase: f32,
+    /// Smoothing still owed to the next sample after a sync restart (see `next`).
+    carry: f32,
 }
 
 impl MorphOsc {
     pub fn reset(&mut self) {
         self.phase = 0.0;
+        self.carry = 0.0;
     }
 
     /// Where in the cycle it is (0..1).
@@ -53,16 +56,57 @@ impl MorphOsc {
     ///
     /// `morph` runs 0..=1: 0 = sine, ⅓ = triangle, ⅔ = saw, 1 = square, crossfading in between.
     /// `skew` is `MIN_SKEW..=MAX_SKEW`, 0.5 = unbent.
-    pub fn next(&mut self, freq: f32, sample_rate: f32, morph: f32, skew: f32) -> f32 {
+    ///
+    /// Also returns whether this oscillator started a new cycle on the way to the next
+    /// sample, and if so how far past that point the next sample is, as a fraction of a
+    /// sample (0..1). That's what hard sync passes on to the other oscillator.
+    ///
+    /// `sync` is `None` normally. For hard sync it's the leading oscillator's report
+    /// from the same sample: when that one started a new cycle, this one restarts its
+    /// cycle at the same moment.
+    /// The restart is a sudden jump in the wave, which would alias, so it gets the same
+    /// PolyBLEP smoothing as the saw and square's own jumps: half on this sample, half
+    /// on the next.
+    pub fn next(
+        &mut self,
+        freq: f32,
+        sample_rate: f32,
+        morph: f32,
+        skew: f32,
+        sync: Option<f32>,
+    ) -> (f32, Option<f32>) {
         // Phase advance per sample. Clamped below Nyquist so PolyBLEP stays valid.
         let dt = (freq / sample_rate).clamp(0.0, 0.49);
-        let out = shape(self.phase, dt, morph, skew);
+        let mut out = shape(self.phase, dt, morph, skew) + std::mem::take(&mut self.carry);
 
-        self.phase += dt;
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
+        match sync {
+            Some(f) if dt > 0.0 => {
+                // `f` of a sample is left after the restart, so the restart came `1 − f`
+                // of a sample after this one. The wave jumps from where it had got to
+                // by then to the start of the cycle.
+                let f = f.clamp(0.0, 1.0);
+                let start = shape(0.0, 0.0, morph, skew);
+                let jump = start - shape(wrap(self.phase + (1.0 - f) * dt), 0.0, morph, skew);
+                // The square already jumps at the start of every cycle, and `shape`
+                // smooths the sample after that itself. Only the rest is owed there.
+                let own_jump = start - shape(1.0 - 1e-6, 0.0, morph, skew);
+                // `poly_blep`'s two halves, for a jump of height `jump` (theirs is 2).
+                out += 0.5 * jump * f * f;
+                self.carry = -0.5 * (jump - own_jump) * (1.0 - f) * (1.0 - f);
+                self.phase = (f * dt).min(0.999_999);
+                (out, Some(f))
+            }
+            _ => {
+                self.phase += dt;
+                if self.phase >= 1.0 {
+                    self.phase -= 1.0;
+                    // How far past the new cycle's start the next sample is, in samples.
+                    (out, Some(self.phase / dt))
+                } else {
+                    (out, None)
+                }
+            }
         }
-        out
     }
 }
 
@@ -174,7 +218,7 @@ mod tests {
 
     fn render_s(freq: f32, morph: f32, skew: f32, n: usize) -> Vec<f32> {
         let mut osc = MorphOsc::default();
-        (0..n).map(|_| osc.next(freq, SR, morph, skew)).collect()
+        (0..n).map(|_| osc.next(freq, SR, morph, skew, None).0).collect()
     }
 
     fn mean(xs: &[f32]) -> f32 {
@@ -229,7 +273,7 @@ mod tests {
     fn phase_wraps_and_stays_in_range() {
         let mut osc = MorphOsc::default();
         for _ in 0..100_000 {
-            osc.next(13_000.0, SR, 0.5, CENTER_SKEW);
+            osc.next(13_000.0, SR, 0.5, CENTER_SKEW, None);
             assert!((0.0..1.0).contains(&osc.phase));
         }
     }
@@ -309,6 +353,91 @@ mod tests {
                 assert!(level < TARGET_RMS * 1.12, "skew {skew} morph {morph}: rms {level}");
                 assert!(level > TARGET_RMS * 0.25, "skew {skew} morph {morph}: rms {level}");
             }
+        }
+    }
+
+    /// Osc 2 hard-synced to osc 1: osc 1 at `freq`, osc 2 at `ratio` times that.
+    fn render_synced(freq: f32, ratio: f32, morph: f32, n: usize) -> Vec<f32> {
+        let (mut lead, mut follow) = (MorphOsc::default(), MorphOsc::default());
+        (0..n)
+            .map(|_| {
+                let (_, wrapped) = lead.next(freq, SR, 0.0, CENTER_SKEW, None);
+                follow.next(freq * ratio, SR, morph, CENTER_SKEW, wrapped).0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reports_where_each_new_cycle_starts() {
+        // 1000 Hz at 48 kHz = 48 samples a cycle, so a new cycle every 48 samples, each
+        // landing right on a sample (nothing left over past it).
+        let mut osc = MorphOsc::default();
+        let starts: Vec<(usize, f32)> = (0..200)
+            .filter_map(|i| osc.next(1_000.0, SR, 0.0, CENTER_SKEW, None).1.map(|f| (i, f)))
+            .collect();
+        assert_eq!(starts.len(), 4);
+        for pair in starts.windows(2) {
+            assert_eq!(pair[1].0 - pair[0].0, 48);
+        }
+        for (_, f) in starts {
+            assert!(f < 1e-3 || f > 1.0 - 1e-3, "leftover {f}");
+        }
+    }
+
+    #[test]
+    fn synced_osc_repeats_at_the_leading_pitch() {
+        // Osc 1 at 100 Hz (480 samples a cycle) and osc 2 at 1.37× that. Synced, osc 2
+        // starts over with every osc 1 cycle, so its wave repeats every 480 samples
+        // instead of every 350.
+        for &morph in &[0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] {
+            let out = render_synced(100.0, 1.37, morph, 480 * 4);
+            for k in 480..480 * 3 {
+                assert!((out[k] - out[k + 480]).abs() < 0.02, "morph {morph} k {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn synced_osc_stays_in_range() {
+        for &freq in &[55.0, 440.0, 3_000.0] {
+            for &ratio in &[0.6, 1.0, 1.37, 2.5, 7.9] {
+                for step in 0..=6 {
+                    let morph = step as f32 / 6.0;
+                    for x in render_synced(freq, ratio, morph, 4_800) {
+                        assert!(x.abs() <= 1.0 + 1e-3, "freq {freq} ratio {ratio} morph {morph}: {x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sync_restarts_are_smoothed() {
+        // A synced sine at 2.25× its leader restarts at its peak, and a square at 1.75×
+        // restarts while low, so each restart is a sudden jump. (The square's jump is
+        // also where its own cycle starts, which `shape` already half smooths.) With the
+        // smoothing, no step between two samples is the full size of a jump.
+        fn biggest_step(xs: &[f32]) -> f32 {
+            xs.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+        }
+        let freq = 110.0;
+        for &(morph, ratio) in &[(0.0, 2.25), (1.0, 1.75)] {
+            let smoothed = biggest_step(&render_synced(freq, ratio, morph, 4_800));
+            // The same, restarting without any smoothing.
+            let (mut lead, mut phase2) = (MorphOsc::default(), 0.0_f32);
+            let dt2 = freq * ratio / SR;
+            let raw: Vec<f32> = (0..4_800)
+                .map(|_| {
+                    let x = shape(phase2, 0.0, morph, CENTER_SKEW);
+                    phase2 = match lead.next(freq, SR, 0.0, CENTER_SKEW, None).1 {
+                        Some(f) => f * dt2,
+                        None => wrap(phase2 + dt2),
+                    };
+                    x
+                })
+                .collect();
+            let raw = biggest_step(&raw);
+            assert!(smoothed < raw * 0.8, "morph {morph}: smoothed {smoothed}, raw {raw}");
         }
     }
 
