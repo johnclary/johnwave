@@ -108,6 +108,14 @@ impl NiceEguiApp for JohnwaveEditor {
         // Without this, egui's requests for another frame get lost and parts of the
         // window wait for the mouse to move before they update.
         shared::repaint::route_repaints(&egui_ctx, frame, self.repaint.clone());
+        // egui's clock starts again from 0 in each new window, but the screen's memory
+        // is kept from the last one, stamped with the old clock's times. Those look like
+        // they're in the future, so the trail, glow, spectrum and DEPTH rows would stay
+        // frozen on them. Start them fresh.
+        self.trail = Trail::default();
+        self.phosphor = Phosphor::default();
+        self.spectrum = Spectrum::default();
+        self.depth = Depth::default();
         self.gui_context = Some(nice_gui_ctx);
         Ok(())
     }
