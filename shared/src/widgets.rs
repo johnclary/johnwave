@@ -230,7 +230,8 @@ pub fn set<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
     setter.end_set_parameter(param);
 }
 
-/// An on/off button for a `BoolParam`. It looks pressed while on.
+/// An on/off button for a `BoolParam`. It looks pressed while on. Hovering or clicking it
+/// shows its name and state ("Osc 2 Sync, On") in the readout box.
 pub fn toggle_button(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: &ParamSetter) {
     let on = param.value();
     let clicked = ui
@@ -240,6 +241,7 @@ pub fn toggle_button(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: 
             if !on {
                 chip_outline(ui, &response, None);
             }
+            crate::readout::report(ui, param, &response);
             response.clicked()
         })
         .inner;

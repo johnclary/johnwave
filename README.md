@@ -139,7 +139,7 @@ Then rescan in your DAW.
 - document the noise functionality
 - rename noise knob to "level" or "gain"
 - the osc 2 "fine" knob arc when disabled is darker than other disabled arcs
-- missing readouts for some toggles. PAR/SER filter processing, LFO sync...
+- PAR's readout says "Filter Parallel: On/Off"; maybe "Parallel/Serial" reads better
 - show mod adjustments in readout
 - ability to type in param values (with right click?)
 - ability to edit lfo shape while modding
