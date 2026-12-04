@@ -411,7 +411,7 @@ impl Voice {
         let osc2_on = p.osc2_amount > 0.0;
         let skew2 = (p.osc2_skew + off.osc2_skew).clamp(osc::MIN_SKEW, osc::MAX_SKEW);
         let (ratio2, morph2, gain1, gain2) = if osc2_on {
-            let ratio2 = ((p.osc2_pitch_st + off.osc2_pitch_st) / 12.0).exp2();
+            let ratio2 = ((p.osc2_pitch_st + off.osc2_pitch_st + off.osc2_fine_ct / 100.0) / 12.0).exp2();
             let morph2 = (p.osc2_morph + off.osc2_morph).clamp(0.0, 1.0);
             // Equal-power crossfade: detuned oscillators add like noise (by power), so a
             // plain 50/50 blend would dip about 3 dB in the middle. Fading the switch
@@ -1045,6 +1045,7 @@ mod tests {
         let mut routes = Routes::EMPTY;
         routes.add(ModSource::Velocity, ModDest::OscMix, 1.0);
         routes.add(ModSource::Velocity, ModDest::Osc2Pitch, 7.0);
+        routes.add(ModSource::Velocity, ModDest::Osc2Fine, 50.0);
         let off = VoiceParams { osc2_morph: 1.0, osc_mix: 1.0, routes, ..PARAMS };
         assert_eq!(render(&off), plain);
         // ...and switched on at Mix 0 it's exactly osc 1 too.
@@ -1087,6 +1088,11 @@ mod tests {
         routes.add(ModSource::Velocity, ModDest::Osc2Pitch, 5.0);
         let routed = measured_freq(&VoiceParams { osc2_pitch_st: 7.0, routes, ..OSC2_ONLY });
         assert!(near(routed, 440.0), "{routed}");
+        // So does a Fine 2 route, in cents.
+        let mut routes = Routes::EMPTY;
+        routes.add(ModSource::Velocity, ModDest::Osc2Fine, 100.0);
+        let fine = measured_freq(&VoiceParams { osc2_pitch_st: 11.0, routes, ..OSC2_ONLY });
+        assert!(near(fine, 440.0), "{fine}");
     }
 
     #[test]

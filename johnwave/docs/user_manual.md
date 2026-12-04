@@ -149,7 +149,7 @@ fills in these slots for you.
 | Param  | Range                                                                                                                      | Default | What it does                                                                                                                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Source | Off, LFO 1, LFO 2, Mod Env, Velocity, Random                                                                               | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                              |
-| Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2, Fine, Amp Attack, Amp Decay, Amp Sustain, Amp Release, Porta | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs, Fine is osc 1's Fine knob (it moves both oscillators), Amp Attack, Decay, Sustain and Release are the Amp Envelope's knobs, and Porta is the Global Porta knob. |
+| Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2, Fine, Fine 2, Amp Attack, Amp Decay, Amp Sustain, Amp Release, Porta | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs, Fine is osc 1's Fine knob (it moves both oscillators), Fine 2 is osc 2's Fine knob (osc 2 only), Amp Attack, Decay, Sustain and Release are the Amp Envelope's knobs, and Porta is the Global Porta knob. |
 | Amount | −100 to +100%                                                                                                              | 0       | How far, shown in the destination's unit (like `+2.0 oct` or `−8.0 bits`). Negative flips the direction.                                                                                                                           |
 
 Hover over or drag any control to see its exact value in the readout at the top right.
@@ -204,7 +204,7 @@ gives movement much like a filter sweep, but from the source itself.
 
 Osc 2 is a second copy of the morphing oscillator, tuned relative to osc 1. Bend, the
 Tuning knobs and Pitch routes move both together, so they always stay in tune with each
-other. Osc 2's own Coarse, Fine and Pitch 2 routes add on top.
+other. Osc 2's own Coarse, Fine, Pitch 2 routes and Fine 2 routes add on top.
 
 Some ways to use it:
 
@@ -400,6 +400,7 @@ Destinations, and what a slot's amount at 100% means for each:
 | Pitch          | semitones            | 24 st (both oscillators)                                 |
 | Pitch 2        | semitones            | 36 st (osc 2 only)                                       |
 | Fine           | cents                | 100 ct (both oscillators)                                |
+| Fine 2         | cents                | 100 ct (osc 2 only)                                      |
 | Amp A, D, R    | octaves              | 6 oct (+1 oct doubles the time, −1 halves it)            |
 | Amp Sustain    | Sustain range        | the whole 0–100%                                         |
 | Porta          | octaves              | 6 oct (+1 oct doubles the glide time, −1 halves it)      |

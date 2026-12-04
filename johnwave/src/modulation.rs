@@ -19,7 +19,7 @@
 //! - Drive (filter drive): drive units (1.0 = the whole 0–100% range)
 //! - Cutoff 2, Res 2, Drive 2 (Filter 2): the same units as Filter 1's
 //! - Pitch (both oscillators), Osc 2 Pitch (osc 2 only): semitones
-//! - Fine (both oscillators): cents
+//! - Fine (both oscillators), Fine 2 (osc 2 only): cents
 //! - Amp Attack, Amp Decay, Amp Release: octaves (+1 doubles the time, −1 halves it)
 //! - Amp Sustain: level units (1.0 = the whole 0–100% range)
 //! - Porta (glide time): octaves (+1 doubles the time, −1 halves it)
@@ -90,6 +90,7 @@ pub enum ModDest {
     Drive2,
     Pitch,
     Fine,
+    Osc2Fine,
     AmpAttack,
     AmpDecay,
     AmpSustain,
@@ -121,7 +122,7 @@ impl Dest for ModDest {
             ModDest::Drive2 => 1.0,
             ModDest::Pitch => 24.0,
             // The Fine knob's reach in each direction.
-            ModDest::Fine => 100.0,
+            ModDest::Fine | ModDest::Osc2Fine => 100.0,
             // 6 doublings: 5 ms can stretch to about a third of a second.
             ModDest::AmpAttack | ModDest::AmpDecay | ModDest::AmpRelease | ModDest::Porta => 6.0,
             ModDest::AmpSustain => 1.0,
@@ -162,7 +163,7 @@ impl Dest for ModDest {
             | ModDest::Porta => format!("{value:+.1} oct"),
             ModDest::Pitch | ModDest::Osc2Pitch => format!("{value:+.1} st"),
             ModDest::CrushBits => format!("{value:+.1} bits"),
-            ModDest::UnisonDetune | ModDest::Fine => format!("{value:+.0} ct"),
+            ModDest::UnisonDetune | ModDest::Fine | ModDest::Osc2Fine => format!("{value:+.0} ct"),
         }
     }
 }
@@ -268,6 +269,9 @@ pub enum SlotDest {
     Drive2,
     #[id = "fine"]
     Fine,
+    #[id = "fine2"]
+    #[name = "Fine 2"]
+    Fine2,
     #[id = "amp_att"]
     #[name = "Amp Attack"]
     AmpAttack,
@@ -308,6 +312,7 @@ impl SlotDest {
             ModDest::Drive2 => SlotDest::Drive2,
             ModDest::Pitch => SlotDest::Pitch,
             ModDest::Fine => SlotDest::Fine,
+            ModDest::Osc2Fine => SlotDest::Fine2,
             ModDest::AmpAttack => SlotDest::AmpAttack,
             ModDest::AmpDecay => SlotDest::AmpDecay,
             ModDest::AmpSustain => SlotDest::AmpSustain,
@@ -343,6 +348,7 @@ impl SlotDest {
             SlotDest::Resonance2 => Some(ModDest::Resonance2),
             SlotDest::Drive2 => Some(ModDest::Drive2),
             SlotDest::Fine => Some(ModDest::Fine),
+            SlotDest::Fine2 => Some(ModDest::Osc2Fine),
             SlotDest::AmpAttack => Some(ModDest::AmpAttack),
             SlotDest::AmpDecay => Some(ModDest::AmpDecay),
             SlotDest::AmpSustain => Some(ModDest::AmpSustain),
@@ -470,6 +476,7 @@ pub struct ModOffsets {
     pub drive2: f32,
     pub pitch_st: f32,
     pub fine_ct: f32,
+    pub osc2_fine_ct: f32,
     pub amp_attack_oct: f32,
     pub amp_decay_oct: f32,
     pub amp_sustain: f32,
@@ -500,6 +507,7 @@ impl ModOffsets {
             ModDest::Drive2 => self.drive2 += value,
             ModDest::Pitch => self.pitch_st += value,
             ModDest::Fine => self.fine_ct += value,
+            ModDest::Osc2Fine => self.osc2_fine_ct += value,
             ModDest::AmpAttack => self.amp_attack_oct += value,
             ModDest::AmpDecay => self.amp_decay_oct += value,
             ModDest::AmpSustain => self.amp_sustain += value,
@@ -642,6 +650,7 @@ mod tests {
         assert_eq!(ModDest::OscMix.format_amount(0.25), "+25%");
         assert_eq!(ModDest::UnisonDetune.format_amount(0.5), "+50 ct");
         assert_eq!(ModDest::Fine.format_amount(-0.25), "-25 ct");
+        assert_eq!(ModDest::Osc2Fine.format_amount(-0.25), "-25 ct");
     }
 
     #[test]

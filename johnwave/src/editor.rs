@@ -304,7 +304,12 @@ impl JohnwaveEditor {
                                 |offset| p.osc2_coarse.modulated_normalized_value() + offset / 72.0,
                             )).off(!osc2_on),
                         );
-                        ui.add_enabled(osc2_on, Knob::new(&p.osc2_fine, &setter, "Fine").bipolar());
+                        // Fine 2 routes are in cents. Its range is 200 cents (−100..+100).
+                        ui.add(Knob::new(&p.osc2_fine, &setter, "Fine").bipolar().mod_target(mod_target(armed, &p.mod_slots,
+                            &routes,
+                            ModDest::Osc2Fine,
+                            |offset| p.osc2_fine.modulated_normalized_value() + offset / 200.0,
+                        )).off(!osc2_on));
                     });
                 });
 
