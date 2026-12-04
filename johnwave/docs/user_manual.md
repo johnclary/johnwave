@@ -25,12 +25,14 @@ Grouped as they appear in the window, top to bottom.
 | Param  | Range           | Default | What it does                                                                                                                                                           |
 | ------ | --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ON     | on / off        | off     | Switches the second oscillator in. While off, its knobs are greyed out and do nothing, and so do mod routes to them. Flipping it fades over 10 ms, so it never clicks. |
+| SYNC   | on / off        | off     | Hard sync: osc 2 starts its cycle over every time osc 1 does, so it plays at osc 1's pitch and its own Coarse and Fine change its tone instead.                         |
+| RING   | on / off        | off     | Ring mod: osc 2's place in the mix goes to osc 1 × osc 2, for bell-like and metallic tones. Flipping it fades over 10 ms.                                              |
 | Shape  | 0–100%          | 0%      | Osc 2's wave, morphing sine → triangle → saw → square like the main Shape.                                                                                             |
 | Coarse | −36 to +36 st   | 0       | Osc 2's tuning against osc 1, in semitones.                                                                                                                            |
 | Fine   | −100 to +100 ct | 0       | Osc 2's tuning against osc 1, in cents. A few cents off gives a thick, slowly beating sound.                                                                           |
 | Mix    | 0–100%          | 50%     | Blend between osc 1 (0%) and osc 2 (100%).                                                                                                                             |
 
-See [Two oscillators](#two-oscillators).
+See [Two oscillators](#two-oscillators) and [Sync and ring mod](#sync-and-ring-mod).
 
 ### Unison
 
@@ -161,7 +163,7 @@ Hover over or drag any control to see its exact value in the readout at the top 
 Each note gets its own voice, and every voice runs the same chain:
 
 ```
-osc 1 + osc 2 (blended by Mix), × unison copies spread left/right
+osc 1 + osc 2 (synced and/or ring-modded when on, blended by Mix), × unison copies spread left/right
   → bitcrusher → filter 1 (→ filter 2, when on) → amp envelope × velocity
 ```
 
@@ -229,6 +231,44 @@ full on the next.
 The bitcrusher comes after the blend, and its Steps follow osc 1's pitch. With osc 2
 tuned to another interval, its stairs don't land evenly on its own cycle, which adds a
 little extra grit.
+
+### Sync and ring mod
+
+Two switches by Osc 2's label change how it relates to osc 1. Both only work while
+Osc 2 is on, and they can be used together.
+
+**SYNC** (hard sync) restarts osc 2's cycle every time osc 1 starts a new one. Osc 2 is
+then heard at osc 1's pitch whatever it's tuned to, and its Coarse and Fine reshape the
+wave instead: osc 2 gets cut off partway through its own cycle, over and over, which
+adds bright, tearing harmonics. Turning Coarse 2 up sweeps those harmonics up without
+changing the note. The jump at each restart is smoothed with PolyBLEP, like the saw's
+and square's own jumps.
+
+- **Sync sweep.** Osc 2 on saw, Mix toward osc 2, then route the Mod Envelope (or an
+  LFO) to Pitch 2. This is the classic sync lead.
+- **Below 0.** With Coarse 2 below 0, osc 2 never finishes a cycle before it
+  restarts, so you hear the same slice of its wave over and over. Most of the classic
+  sync sound is from 0 up.
+
+Flipping SYNC while a note plays switches instantly and may click.
+
+**RING** (ring mod) multiplies the two oscillators. The result contains the sum and the
+difference of their frequencies, but neither of the originals. With two sines, osc 1 at
+220 Hz and osc 2 at 330 Hz, you hear 110 Hz and 550 Hz. When those land off the harmonic series,
+the tone turns bell-like or metallic. It takes osc 2's place in the mix, so Mix fades
+from plain osc 1 (0%) to the ring tone (100%).
+
+- **Bells.** Both oscillators on sine, Coarse 2 at an odd interval like +7 or +11, a
+  fast amp Decay and some Release.
+- **Classic ring.** Coarse 2 at 0 and Fine 2 nudged slightly off, for a hollow,
+  slowly shifting tone.
+- **Metallic sync.** SYNC and RING together, with the Mod Envelope on Pitch 2. Osc 2
+  is synced first, then multiplied.
+
+Multiplying two waves makes the result quieter, so the ring tone is turned up by √3 to
+about the level of a single shape. Two oscillators at the same pitch multiply to a
+wave that sits above zero on average (a DC offset), which would thump as notes start
+and stop, so a gentle high-pass at 10 Hz takes that back out.
 
 ### Unison
 

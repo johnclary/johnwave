@@ -110,6 +110,47 @@ impl MorphOsc {
     }
 }
 
+/// Ring mod's level boost. Two waves at the target RMS multiplied together come out at
+/// about RMS², so this brings them back to roughly the level of a single shape.
+const RING_GAIN: f32 = 1.0 / TARGET_RMS; // √3
+
+/// Where the ring mod's DC blocker starts cutting, in Hz. Well below anything audible.
+const RING_DC_HZ: f32 = 10.0;
+
+/// Ring mod: osc 1 × osc 2. That gives the sum and difference of their frequencies
+/// instead of either one, which is where its bell-like, metallic sound comes from.
+///
+/// When the two share a pitch, or harmonics, the product sits partly above 0 on
+/// average (a DC offset), which would thump as notes start and stop. A gentle one-pole
+/// high-pass at `RING_DC_HZ` takes that back out.
+#[derive(Default)]
+pub struct Ring {
+    /// The last input and output, for the high-pass.
+    last_in: f32,
+    last_out: f32,
+}
+
+impl Ring {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The high-pass's feedback for `sample_rate`. Work it out once per sample and
+    /// share it between the copies.
+    pub fn coefficient(sample_rate: f32) -> f32 {
+        1.0 - TAU * RING_DC_HZ / sample_rate
+    }
+
+    /// One sample of `a` × `b`, at about the level of a single shape.
+    pub fn next(&mut self, a: f32, b: f32, coefficient: f32) -> f32 {
+        let x = a * b * RING_GAIN;
+        let y = x - self.last_in + coefficient * self.last_out;
+        self.last_in = x;
+        self.last_out = y;
+        y
+    }
+}
+
 /// The morph blend at phase `p`. A pure function, so it's easy to test, and the plugin
 /// window uses it to draw the wave (with `dt = 0`, which skips the PolyBLEP smoothing).
 pub fn shape(p: f32, dt: f32, morph: f32, skew: f32) -> f32 {
@@ -438,6 +479,37 @@ mod tests {
                 .collect();
             let raw = biggest_step(&raw);
             assert!(smoothed < raw * 0.8, "morph {morph}: smoothed {smoothed}, raw {raw}");
+        }
+    }
+
+    #[test]
+    fn ring_is_about_as_loud_as_one_shape_without_dc() {
+        // 1 second: osc 1 at 100 Hz and osc 2 at 1.5× and 1× (the same pitch, where the
+        // product sits above 0 on average before the DC blocker).
+        let n = SR as usize;
+        let coefficient = Ring::coefficient(SR);
+        for &ratio in &[1.0, 1.5] {
+            for step in 0..=3 {
+                let morph = step as f32 / 3.0;
+                let (a, b) = (render(100.0, morph, n), render(100.0 * ratio, morph, n));
+                let mut ring = Ring::default();
+                let out: Vec<f32> = a.iter().zip(&b).map(|(&a, &b)| ring.next(a, b, coefficient)).collect();
+                // Skip the first tenth of a second, while the DC blocker settles.
+                let settled = &out[n / 10..];
+                let dc = mean(settled);
+                assert!(dc.abs() < 0.01, "ratio {ratio} morph {morph}: dc {dc}");
+                // At the same pitch, two squares that start together multiply to a
+                // constant, which the DC blocker takes out entirely. So the level is
+                // only checked when they're apart.
+                if ratio == 1.0 {
+                    continue;
+                }
+                let level = rms(settled);
+                assert!(
+                    level > TARGET_RMS * 0.5 && level < TARGET_RMS * 1.8,
+                    "ratio {ratio} morph {morph}: rms {level}"
+                );
+            }
         }
     }
 

@@ -14,7 +14,7 @@ use crate::filter::{Filter, FilterSlope, FilterType};
 use crate::lfo::{Lfo, LfoOut};
 use crate::modulation::{self, ModSources, Routes};
 use crate::noise::Noise;
-use crate::osc::{self, MorphOsc};
+use crate::osc::{self, MorphOsc, Ring};
 use crate::screen::ScreenWave;
 use crate::unison::{self, MAX_VOICES as MAX_COPIES};
 use nice_plug::prelude::{Smoother, SmoothingStyle};
@@ -90,6 +90,9 @@ pub struct VoiceParams {
     pub osc2_pitch_st: f32,
     /// Hard sync: osc 2 starts its cycle over each time osc 1 does.
     pub osc2_sync: bool,
+    /// The Ring switch: 0 = off, 1 = on (osc 2 is replaced by osc 1 × osc 2), fading
+    /// in between.
+    pub osc2_ring: f32,
     /// 0 = only osc 1, 1 = only osc 2.
     pub osc_mix: f32,
     /// How loud the noise is (0 = off).
@@ -171,6 +174,8 @@ pub struct Voice {
     /// Osc 1 and osc 2 of each unison copy. Only the first `unison_voices` run.
     osc1: [MorphOsc; MAX_COPIES],
     osc2: [MorphOsc; MAX_COPIES],
+    /// The ring mod of each unison copy (see `osc::Ring`).
+    ring: [Ring; MAX_COPIES],
     /// State of a tiny random number generator, for the oscillators' start phases.
     rng: u32,
     /// The noise source, mixed in after the oscillators.
@@ -211,6 +216,7 @@ impl Default for Voice {
             velocity: Smoother::new(SmoothingStyle::Linear(5.0)),
             osc1: Default::default(),
             osc2: Default::default(),
+            ring: Default::default(),
             rng: 0x2545_F491, // any non-zero starting value works
             noise: Noise::default(),
             filter: Default::default(),
@@ -242,6 +248,7 @@ impl Voice {
             self.filter.iter_mut().for_each(Filter::reset);
             self.filter2.iter_mut().for_each(Filter::reset);
             self.crusher.iter_mut().for_each(Crusher::reset);
+            self.ring.iter_mut().for_each(Ring::reset);
             // A silent voice can also start its oscillators anywhere without a click.
             // Each starts at a random point in its cycle: if the unison copies started
             // together, every note would open with a "whoosh" as they drift apart, and
@@ -357,6 +364,7 @@ impl Voice {
         self.held = false;
         self.osc1.iter_mut().for_each(MorphOsc::reset);
         self.osc2.iter_mut().for_each(MorphOsc::reset);
+        self.ring.iter_mut().for_each(Ring::reset);
         self.filter.iter_mut().for_each(Filter::reset);
         self.filter2.iter_mut().for_each(Filter::reset);
         self.crusher.iter_mut().for_each(Crusher::reset);
@@ -429,6 +437,7 @@ impl Voice {
         // `unison.rs`), added up into left and right. One copy is just the plain sound.
         let copies = p.unison_voices.clamp(1, MAX_COPIES);
         let detune_ct = (p.unison_detune_ct + off.unison_detune_ct).clamp(0.0, unison::MAX_DETUNE_CT);
+        let ring_coefficient = Ring::coefficient(sample_rate);
         let mut sides = [0.0_f32; 2];
         for i in 0..copies {
             let copy_freq = if copies == 1 {
@@ -444,7 +453,16 @@ impl Voice {
                 // With Sync on, each copy's osc 2 follows that copy's osc 1, so the
                 // unison detune still spreads the copies apart.
                 let sync = if p.osc2_sync { wrapped } else { None };
-                let (s2, _) = self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2, skew2, sync);
+                let (mut s2, _) = self.osc2[i].next(copy_freq * ratio2, sample_rate, morph2, skew2, sync);
+                // With Ring on, osc 2's place in the mix goes to osc 1 × osc 2, so Mix
+                // fades from plain osc 1 to the ring tone. While it's off the ring
+                // isn't run, and starts fresh when it next fades in.
+                if p.osc2_ring > 0.0 {
+                    let ring = self.ring[i].next(s, s2, ring_coefficient);
+                    s2 += (ring - s2) * p.osc2_ring;
+                } else {
+                    self.ring[i].reset();
+                }
                 s = s * gain1 + s2 * gain2;
             }
             let (left, right) = p.unison_pan[i];
@@ -673,6 +691,7 @@ mod tests {
         osc2_skew: osc::CENTER_SKEW,
         osc2_pitch_st: 0.07,
         osc2_sync: false,
+        osc2_ring: 0.0,
         osc_mix: 0.5,
         // No noise.
         noise: 0.0,
@@ -1102,21 +1121,22 @@ mod tests {
         assert!(near(fine, 440.0), "{fine}");
     }
 
+    /// How strong `hz` is in the second half of a one-second A3 (220 Hz).
+    fn strength(p: &VoiceParams, hz: f32) -> f32 {
+        let mut v = Voice::default();
+        v.start(57, 1.0, 1, SR, None);
+        let out: Vec<f32> = (0..SR as usize).map(|_| v.next(p, SR).0).collect();
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, x) in out[out.len() / 2..].iter().enumerate() {
+            let angle = std::f32::consts::TAU * hz * i as f32 / SR;
+            re += x * angle.cos();
+            im += x * angle.sin();
+        }
+        (re * re + im * im).sqrt()
+    }
+
     #[test]
     fn sync_puts_osc2_at_osc1s_pitch() {
-        // How strong `hz` is in the second half of a one-second note.
-        fn strength(p: &VoiceParams, hz: f32) -> f32 {
-            let mut v = Voice::default();
-            v.start(57, 1.0, 1, SR, None);
-            let out: Vec<f32> = (0..SR as usize).map(|_| v.next(p, SR).0).collect();
-            let (mut re, mut im) = (0.0, 0.0);
-            for (i, x) in out[out.len() / 2..].iter().enumerate() {
-                let angle = std::f32::consts::TAU * hz * i as f32 / SR;
-                re += x * angle.cos();
-                im += x * angle.sin();
-            }
-            (re * re + im * im).sqrt()
-        }
         // Osc 1 plays A3 (220 Hz) and osc 2 a fifth above (329.6 Hz). Free, osc 2 is
         // heard at its own pitch. Synced, its wave repeats at 220 Hz, and 329.6 Hz isn't
         // part of that (it isn't a whole multiple of 220).
@@ -1128,6 +1148,24 @@ mod tests {
         // Osc 1 on its own doesn't change at all.
         let osc1_only = |sync| render(&VoiceParams { osc_mix: 0.0, osc2_sync: sync, ..free });
         assert_eq!(osc1_only(true), osc1_only(false));
+    }
+
+    #[test]
+    fn ring_gives_the_sum_and_difference() {
+        // Two sines, osc 1 at 220 Hz and osc 2 an octave and a fifth up (660 Hz).
+        // Multiplied, they make 440 Hz (the difference) and 880 Hz (the sum), and
+        // neither of the originals.
+        let plain = VoiceParams { osc2_pitch_st: 19.0, osc_mix: 1.0, ..OSC2_ONLY };
+        let ring = VoiceParams { osc2_ring: 1.0, ..plain };
+        let (osc2, diff, sum) = (220.0 * (19.0_f32 / 12.0).exp2(), 440.0, 880.0);
+        assert!(strength(&plain, osc2) > strength(&plain, diff) * 20.0);
+        for hz in [diff, sum] {
+            assert!(strength(&ring, hz) > strength(&ring, 220.0) * 20.0, "{hz} Hz");
+            assert!(strength(&ring, hz) > strength(&ring, osc2) * 20.0, "{hz} Hz");
+        }
+        // At Mix 0 only osc 1 is heard, so Ring changes nothing.
+        let osc1_only = |ring| render(&VoiceParams { osc_mix: 0.0, osc2_ring: ring, ..plain });
+        assert_eq!(osc1_only(1.0), osc1_only(0.0));
     }
 
     #[test]

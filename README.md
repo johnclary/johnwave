@@ -34,6 +34,21 @@ cargo test
 This runs every crate's tests. Unit tests live alongside the code in each crate's
 `src/`. `cargo test -p johnwave` runs just the synth's.
 
+### Listening checks: Osc 2 Sync and Ring
+
+Patches to try by ear in a DAW. Start each with Osc 2 ON and Mix all the way to Osc 2.
+
+- **Sync sweep:** Osc 2 Shape on saw, SYNC on, sweep Coarse 2 up. The pitch should stay
+  put while the tone tears and sweeps. Route the Mod Env to Coarse 2 for the classic sync
+  lead.
+- **Bells:** both Shapes on sine, RING on, Coarse 2 at an odd interval like +7 or +11,
+  and a fast amp Decay.
+- **Classic ring:** RING on, Coarse 2 at 0, and Fine 2 nudged a little off centre.
+- **Metallic sync:** SYNC and RING both on, with the Mod Env on Coarse 2.
+- **Switching mid-note:** RING fades in and out, so it shouldn't click. SYNC switches
+  instantly and may click.
+- **High notes:** some harshness is expected with SYNC at high Coarse 2 settings.
+
 ## Build
 
 ```sh
@@ -120,6 +135,7 @@ Then rescan in your DAW.
 
 - bugginess in the scope display with Skew
 - adjust the placement of Osc 2's ON control
+- the scope's OSC 2 and MIX lines don't show Osc 2's SYNC or RING yet
 - document the noise functionality
 - rename noise knob to "level" or "gain"
 - the osc 2 "fine" knob arc when disabled is darker than other disabled arcs

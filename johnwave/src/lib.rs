@@ -50,6 +50,8 @@ pub struct Johnwave {
     crush_fade: SwitchFade,
     /// The same for the Osc 2 switch.
     osc2_fade: SwitchFade,
+    /// The same for Osc 2's Ring switch.
+    ring_fade: SwitchFade,
     /// The same for the Filter 2 switch.
     filter2_fade: SwitchFade,
     /// The PAR switch as a 0..1 fade (1 = parallel), so it doesn't click
@@ -111,6 +113,9 @@ pub struct SynthParams {
     /// 1's pitch and its own tuning changes its tone instead.
     #[id = "osc2_sync"]
     pub osc2_sync: BoolParam,
+    /// Ring mod: osc 2's place in the mix goes to osc 1 × osc 2.
+    #[id = "osc2_ring"]
+    pub osc2_ring: BoolParam,
     /// The blend: 0 = only osc 1, 100% = only osc 2.
     #[id = "osc_mix"]
     pub osc_mix: FloatParam,
@@ -495,6 +500,7 @@ impl Default for SynthParams {
                 .with_unit(" ct")
                 .with_value_to_string(Arc::new(|ct| format!("{ct:+.0}"))),
             osc2_sync: BoolParam::new("Osc 2 Sync", false),
+            osc2_ring: BoolParam::new("Osc 2 Ring", false),
             osc_mix: FloatParam::new("Osc Mix", 0.5, FloatRange::Linear { min: 0.0, max: 1.0 })
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_unit("%")
@@ -805,6 +811,7 @@ impl Default for Johnwave {
             bend: centred_bend(),
             crush_fade: SwitchFade::default(),
             osc2_fade: SwitchFade::default(),
+            ring_fade: SwitchFade::default(),
             filter2_fade: SwitchFade::default(),
             routing_fade: SwitchFade::default(),
             editor_state: editor::default_state(),
@@ -1007,6 +1014,7 @@ impl Plugin for Johnwave {
         // Start at the switches' positions, with no fade.
         self.crush_fade.reset(self.params.crush_on.value());
         self.osc2_fade.reset(self.params.osc2_on.value());
+        self.ring_fade.reset(self.params.osc2_ring.value());
         self.filter2_fade.reset(self.params.filter2_on.value());
         self.routing_fade.reset(self.params.filter_parallel.value());
     }
@@ -1021,9 +1029,10 @@ impl Plugin for Johnwave {
         let lfo_rates = [self.update_lfo_rate(0, transport), self.update_lfo_rate(1, transport)];
         let mut next_event = context.next_event();
 
-        // The Crush, Osc 2, Filter 2 and PAR switches fade rather than jump.
+        // The Crush, Osc 2, Ring, Filter 2 and PAR switches fade rather than jump.
         self.crush_fade.update(self.params.crush_on.value(), self.sample_rate);
         self.osc2_fade.update(self.params.osc2_on.value(), self.sample_rate);
+        self.ring_fade.update(self.params.osc2_ring.value(), self.sample_rate);
         self.filter2_fade.update(self.params.filter2_on.value(), self.sample_rate);
         self.routing_fade.update(self.params.filter_parallel.value(), self.sample_rate);
 
@@ -1088,6 +1097,7 @@ impl Plugin for Johnwave {
                 osc2_pitch_st: self.params.osc2_coarse.value() as f32
                     + self.params.osc2_fine.smoothed.next() / 100.0,
                 osc2_sync: self.params.osc2_sync.value(),
+                osc2_ring: self.ring_fade.next(),
                 osc_mix: self.params.osc_mix.smoothed.next(),
                 noise: self.params.noise.smoothed.next(),
                 noise_color: self.params.noise_color.smoothed.next(),
