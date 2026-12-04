@@ -135,7 +135,6 @@ Then rescan in your DAW.
 
 - bugginess in the scope display with Skew
 - adjust the placement of Osc 2's ON control
-- the scope's OSC 2 and MIX lines don't show Osc 2's SYNC or RING yet
 - document the noise functionality
 - rename noise knob to "level" or "gain"
 - the osc 2 "fine" knob arc when disabled is darker than other disabled arcs

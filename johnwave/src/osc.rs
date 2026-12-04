@@ -112,7 +112,7 @@ impl MorphOsc {
 
 /// Ring mod's level boost. Two waves at the target RMS multiplied together come out at
 /// about RMS², so this brings them back to roughly the level of a single shape.
-const RING_GAIN: f32 = 1.0 / TARGET_RMS; // √3
+pub const RING_GAIN: f32 = 1.0 / TARGET_RMS; // √3
 
 /// Where the ring mod's DC blocker starts cutting, in Hz. Well below anything audible.
 const RING_DC_HZ: f32 = 10.0;

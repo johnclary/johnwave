@@ -515,6 +515,8 @@ impl Voice {
             ratio2,
             gain1,
             gain2,
+            sync: osc2_on && p.osc2_sync,
+            ring: if osc2_on { p.osc2_ring } else { 0.0 },
             cutoff_hz: cutoff,
             resonance,
             cutoff2_hz: cutoff2,

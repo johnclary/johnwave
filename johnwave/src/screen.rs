@@ -9,7 +9,7 @@
 //! (and, in the FREQ view, its spectrum).
 
 use nice_plug::prelude::AtomicF32;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// One voice's oscillators, as the screen draws them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +28,10 @@ pub struct ScreenWave {
     /// How much of each oscillator is in the mix. With Osc 2 off, 1 and 0.
     pub gain1: f32,
     pub gain2: f32,
+    /// Osc 2's SYNC switch: it starts over with every osc 1 cycle.
+    pub sync: bool,
+    /// Osc 2's RING switch, 0..1 as it fades: osc 2's share of the mix becomes osc 1 × osc 2.
+    pub ring: f32,
     /// The filter's cutoff (Hz) and resonance (0..1), after modulation, for the FREQ
     /// view's curve.
     pub cutoff_hz: f32,
@@ -48,6 +52,8 @@ impl Default for ScreenWave {
             ratio2: 1.0,
             gain1: 1.0,
             gain2: 0.0,
+            sync: false,
+            ring: 0.0,
             cutoff_hz: 20_000.0,
             resonance: 0.0,
             cutoff2_hz: 20.0,
@@ -68,15 +74,25 @@ impl ScreenWave {
     }
 
     /// Osc 2 at the same point. It's tuned against osc 1, so an octave up fits twice
-    /// as many cycles in.
+    /// as many cycles in. With SYNC on it starts over at the start of each osc 1 cycle.
     pub fn osc2(&self, x: f32) -> f32 {
-        crate::osc::shape((x * self.ratio2).fract(), 0.0, self.morph2, self.skew2)
+        let cycles = if self.sync { x.fract() * self.ratio2 } else { x * self.ratio2 };
+        crate::osc::shape(cycles.fract(), 0.0, self.morph2, self.skew2)
     }
 
     /// The two added up the way the voice adds them, at the voice's level. Kept within
     /// -1..1 so it stays on the screen.
+    ///
+    /// With RING on, osc 2's share is osc 1 × osc 2, as in the voice. The voice also
+    /// takes out any DC offset that leaves (see `osc::Ring`), which the drawing
+    /// doesn't, so with both oscillators at the same pitch it can sit a little off
+    /// centre. The OUT line shows the real thing.
     pub fn mix(&self, x: f32) -> f32 {
-        let s = self.osc1(x) * self.gain1 + self.osc2(x) * self.gain2;
+        let (s1, mut s2) = (self.osc1(x), self.osc2(x));
+        if self.ring > 0.0 {
+            s2 += (s1 * s2 * crate::osc::RING_GAIN - s2) * self.ring;
+        }
+        let s = s1 * self.gain1 + s2 * self.gain2;
         (s * self.level).clamp(-1.0, 1.0)
     }
 
@@ -88,6 +104,8 @@ impl ScreenWave {
             || (self.morph2 - other.morph2).abs() > 0.002
             || (self.ratio2 - other.ratio2).abs() > 0.001
             || (self.gain2 - other.gain2).abs() > 0.005
+            || self.sync != other.sync
+            || (self.ring - other.ring).abs() > 0.005
             // Cutoff by how far it moved in octaves, since it's heard that way.
             || (self.cutoff_hz / other.cutoff_hz).log2().abs() > 0.005
             || (self.resonance - other.resonance).abs() > 0.002
@@ -108,6 +126,8 @@ pub struct SharedScreen {
     ratio2: AtomicF32,
     gain1: AtomicF32,
     gain2: AtomicF32,
+    sync: AtomicBool,
+    ring: AtomicF32,
     cutoff_hz: AtomicF32,
     resonance: AtomicF32,
     cutoff2_hz: AtomicF32,
@@ -128,6 +148,8 @@ impl Default for SharedScreen {
             ratio2: AtomicF32::new(w.ratio2),
             gain1: AtomicF32::new(w.gain1),
             gain2: AtomicF32::new(w.gain2),
+            sync: AtomicBool::new(w.sync),
+            ring: AtomicF32::new(w.ring),
             cutoff_hz: AtomicF32::new(w.cutoff_hz),
             resonance: AtomicF32::new(w.resonance),
             cutoff2_hz: AtomicF32::new(w.cutoff2_hz),
@@ -152,6 +174,8 @@ impl SharedScreen {
         self.ratio2.store(w.ratio2, Ordering::Relaxed);
         self.gain1.store(w.gain1, Ordering::Relaxed);
         self.gain2.store(w.gain2, Ordering::Relaxed);
+        self.sync.store(w.sync, Ordering::Relaxed);
+        self.ring.store(w.ring, Ordering::Relaxed);
         self.cutoff_hz.store(w.cutoff_hz, Ordering::Relaxed);
         self.resonance.store(w.resonance, Ordering::Relaxed);
         self.cutoff2_hz.store(w.cutoff2_hz, Ordering::Relaxed);
@@ -174,6 +198,8 @@ impl SharedScreen {
             ratio2: self.ratio2.load(Ordering::Relaxed),
             gain1: self.gain1.load(Ordering::Relaxed),
             gain2: self.gain2.load(Ordering::Relaxed),
+            sync: self.sync.load(Ordering::Relaxed),
+            ring: self.ring.load(Ordering::Relaxed),
             cutoff_hz: self.cutoff_hz.load(Ordering::Relaxed),
             resonance: self.resonance.load(Ordering::Relaxed),
             cutoff2_hz: self.cutoff2_hz.load(Ordering::Relaxed),
@@ -326,6 +352,8 @@ mod tests {
             ratio2: 2.0,
             gain1: 0.7,
             gain2: 0.7,
+            sync: true,
+            ring: 0.5,
             cutoff_hz: 800.0,
             resonance: 0.4,
             cutoff2_hz: 300.0,
@@ -351,6 +379,41 @@ mod tests {
         let w = ScreenWave { morph2: 0.3, ratio2: 2.0, ..ScreenWave::default() };
         // Half a cycle of osc 1 is a whole cycle of osc 2.
         assert!((w.osc2(0.1) - w.osc2(0.6)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn synced_osc2_starts_over_with_each_osc1_cycle() {
+        // A fifth up (1.5×). Free, it lines up again only every 2 cycles of osc 1.
+        // Synced, every osc 1 cycle looks the same, starting from osc 2's own start.
+        let free = ScreenWave { morph2: 0.7, ratio2: 1.5, ..ScreenWave::default() };
+        let synced = ScreenWave { sync: true, ..free };
+        assert!((free.osc2(0.3) - free.osc2(1.3)).abs() > 0.1);
+        for i in 0..10 {
+            let x = i as f32 / 10.0 + 0.05;
+            assert!((synced.osc2(x) - synced.osc2(x + 1.0)).abs() < 1e-5, "x {x}");
+            assert_eq!(synced.osc2(x), free.osc2(x), "the first cycle is the same");
+        }
+    }
+
+    #[test]
+    fn ring_mix_is_osc1_times_osc2() {
+        let w = ScreenWave {
+            morph2: 0.5,
+            ratio2: 2.5,
+            level: 1.0,
+            gain1: 0.0,
+            gain2: 1.0,
+            ring: 1.0,
+            ..ScreenWave::default()
+        };
+        for i in 0..20 {
+            let x = i as f32 / 10.0;
+            let expected = (w.osc1(x) * w.osc2(x) * crate::osc::RING_GAIN).clamp(-1.0, 1.0);
+            assert!((w.mix(x) - expected).abs() < 1e-6, "x {x}");
+        }
+        // Off, it's the plain mix again.
+        let off = ScreenWave { ring: 0.0, ..w };
+        assert_eq!(off.mix(0.3), off.osc2(0.3));
     }
 
     #[test]
