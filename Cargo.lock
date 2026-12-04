@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "johncoder"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "nice-plug",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "johnverb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "nice-plug",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "johnwave"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "nice-plug",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "nice-plug",
@@ -3318,7 +3318,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nice-plug-xtask",
 ]
