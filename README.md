@@ -133,14 +133,10 @@ Then rescan in your DAW.
 
 ## Todo
 
-- bugginess in the scope display with Skew
-- adjust the placement of Osc 2's ON control
-- document the noise functionality
-- rename noise knob to "level" or "gain"
-- the osc 2 "fine" knob arc when disabled is darker than other disabled arcs
-- PAR's readout says "Filter Parallel: On/Off"; maybe "Parallel/Serial" reads better
-- show mod adjustments in readout
 - ability to type in param values (with right click?)
 - ability to edit lfo shape while modding
+- rename noise knob to "level" or "gain"
+- PAR's readout says "Filter Parallel: On/Off"; maybe "Parallel/Serial" reads better
+- show mod adjustments in readout
 - ability to mod mod env shape
 - 2× oversampling around the filter, to cut back on Drive's aliasing turns
