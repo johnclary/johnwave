@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- macOS 11 or later, on an Apple Silicon Mac (M1 or newer)
+- macOS 11 or later, on an Apple Silicon (M1 or newer) or Intel Mac. The same download works on both.
 - A plugin host (DAW) that loads VST3 or CLAP plugins
 - If you're on another platform you'll need to build them yourself: see the [build](/README.md#build) instructions.
 
@@ -44,8 +44,8 @@ Press Return after each. No output means it worked. Then restart your DAW.
 - Check the files are in the exact folders above,
   not inside an extra subfolder.
 - Run the Terminal commands above, then rescan.
-- Make sure you're on an Apple Silicon Mac. Intel
-  Macs aren't supported in this version.
+- On an Intel Mac, make sure you downloaded v0.3.0 or
+  later. Earlier releases only ran on Apple Silicon.
 
 > "johnwave can't be opened" / "damaged" message
 
