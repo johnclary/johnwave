@@ -121,7 +121,7 @@ somewhere. LFO 1 starts at 1 Hz and LFO 2 at 0.5 Hz; everything else starts the 
 | Fade      | Out 10 s – Off – In 10 s | Off     | Fades the LFO in (right of centre) or out (left) over this long from the start of each note. See [LFO fade](#lfo-fade). |
 | RETRIG    | on / off                 | on      | On: each new note restarts the LFO from the start of its cycle. Off: one free-running LFO shared by all notes.          |
 | SYNC      | on / off                 | off     | Follow the DAW's tempo instead of Rate.                                                                                 |
-| Sync rate | 4 bars – 1/32            | 1/4     | Cycle length when synced, including dotted and triplet values. Greyed out while SYNC is off.                            |
+| Sync rate | 8 bars – 1/32            | 1/4     | Cycle length when synced, including dotted and triplet values. Greyed out while SYNC is off.                            |
 
 Each LFO has its own copy of every setting, so the two can run at different speeds, one
 synced and one free, or one retriggered per note and one shared. What they move is set

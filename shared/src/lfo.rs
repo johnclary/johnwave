@@ -213,6 +213,9 @@ pub fn bar_beats(transport: &Transport) -> f64 {
 /// How long one LFO cycle lasts when synced to tempo. Listed slowest to fastest.
 #[derive(Enum, PartialEq, Clone, Copy, Debug)]
 pub enum SyncDivision {
+    #[id = "8bar"]
+    #[name = "8 bars"]
+    Bars8,
     #[id = "4bar"]
     #[name = "4 bars"]
     Bars4,
@@ -259,6 +262,7 @@ impl SyncDivision {
     /// `bar_beats` is the length of a bar, e.g. 4 in 4/4 or 3 in 3/4.
     pub fn beats(self, bar_beats: f64) -> f64 {
         match self {
+            Self::Bars8 => 8.0 * bar_beats,
             Self::Bars4 => 4.0 * bar_beats,
             Self::Bars2 => 2.0 * bar_beats,
             Self::Bar1 => bar_beats,
@@ -303,6 +307,8 @@ mod tests {
         assert!(close(SyncDivision::QuarterDotted.rate_hz(90.0, 4.0), 1.0));
         // In 3/4, one bar is three quarter notes long.
         assert!(close(SyncDivision::Bar1.rate_hz(120.0, 3.0), 2.0 / 3.0));
+        // Eight bars of 4/4 is 32 beats: 16 s at 120 BPM.
+        assert!(close(SyncDivision::Bars8.rate_hz(120.0, 4.0), 1.0 / 16.0));
     }
 
     #[test]
@@ -311,6 +317,8 @@ mod tests {
         assert!(close(SyncDivision::Bar1.phase_at(2.5, 4.0), 0.625));
         assert!(close(SyncDivision::Quarter.phase_at(7.25, 4.0), 0.25));
         assert!(close(SyncDivision::Bars2.phase_at(16.0, 4.0), 0.0)); // a new cycle every 8 beats
+        assert!(close(SyncDivision::Bars8.phase_at(16.0, 4.0), 0.5)); // halfway through 32 beats
+        assert!(close(SyncDivision::Bars8.phase_at(32.0, 4.0), 0.0));
         assert!(close(SyncDivision::Bar1.phase_at(-1.0, 4.0), 0.75)); // pre-roll before bar 1
     }
 
