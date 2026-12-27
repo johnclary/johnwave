@@ -59,6 +59,20 @@ fn setups() -> Vec<(&'static str, Vec<Knob>)> {
         ],
     ]
     .concat();
+    // Both LFOs shared by every voice. LFO 1's wave isn't used, only its random levels.
+    let free_lfos = vec![
+        ("lfo_rate", 5.0),
+        ("lfo_retrig", 0.0),
+        ("lfo2_rate", 2.0),
+        ("lfo2_shape", 0.5),
+        ("lfo2_retrig", 0.0),
+        ("mod_src_1", SlotSource::Random.to_index() as f32),
+        ("mod_dst_1", SlotDest::Cutoff.to_index() as f32),
+        ("mod_amt_1", 0.3),
+        ("mod_src_2", SlotSource::Lfo2.to_index() as f32),
+        ("mod_dst_2", SlotDest::Shape.to_index() as f32),
+        ("mod_amt_2", 0.4),
+    ];
     // Everything, with a moving source on each kind of setting that needs slow maths.
     let mut routed = everything.clone();
     let routes = [
@@ -85,6 +99,7 @@ fn setups() -> Vec<(&'static str, Vec<Knob>)> {
         ("unison 3", unison(3.0).to_vec()),
         ("unison 7", unison(7.0).to_vec()),
         ("LFO on cutoff + pitch", lfo.to_vec()),
+        ("LFOs not retriggered", free_lfos),
         ("everything", everything),
         ("everything, routed", routed),
     ];

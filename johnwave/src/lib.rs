@@ -943,12 +943,13 @@ impl Johnwave {
         let lfos: [LfoSettings; 2] = std::array::from_fn(|i| {
             let params = self.params.lfos()[i];
             let shape = params.shape.smoothed.next();
-            let shared = self.free_lfos[i].next(lfo_rates[i], self.sample_rate, shape);
+            let retrigger = params.retrigger.value();
+            let shared = self.free_lfos[i].next_if(!retrigger, lfo_rates[i], self.sample_rate, shape);
             LfoSettings {
                 rate: lfo_rates[i],
                 shape,
                 fade_ms: params.fade.value(),
-                shared: (!params.retrigger.value()).then_some(shared),
+                shared: (!retrigger).then_some(shared),
             }
         });
         // Unison off means one copy, the plain sound.

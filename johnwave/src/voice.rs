@@ -12,7 +12,7 @@ use crate::crush::{self, Crusher};
 use crate::env::{Adsr, AdsrSettings};
 use crate::filter::{Filter, FilterMemo, FilterSlope, FilterType};
 use crate::lfo::{Lfo, LfoOut};
-use crate::modulation::{self, ModSources, Routes};
+use crate::modulation::{self, ModSource, ModSources, Routes};
 use crate::noise::Noise;
 use crate::osc::{self, MorphOsc, Ring};
 use crate::screen::ScreenWave;
@@ -209,7 +209,8 @@ pub struct Voice {
     /// The frequency osc 1's first copy played on the latest sample, in Hz. With its
     /// phase, it tells the screen where the cycles start in the real output.
     osc1_freq: f32,
-    /// The modulation sources from the latest sample. Read by the window's live tick.
+    /// The modulation sources from the latest sample. Read by the window's live tick,
+    /// which only shows sources that are routed somewhere (an LFO that isn't can read 0).
     sources: ModSources,
 }
 
@@ -399,10 +400,13 @@ impl Voice {
         }
         // 1. This voice's modulation sources for this sample.
         // Each LFO: the shared one, or this voice's own. Its Fade scales both its outputs
-        // (wave and random), so every route from it fades together.
+        // (wave and random), so every route from it fades together. A voice only works out
+        // its own LFO's wave if a route uses it.
         let mut lfo = [LfoOut::default(); 2];
         for (i, settings) in p.lfos.iter().enumerate() {
-            let own = self.lfos[i].next(settings.rate, sample_rate, settings.shape);
+            let source = [ModSource::Lfo, ModSource::Lfo2][i];
+            let wave_wanted = settings.shared.is_none() && p.routes.iter().any(|r| r.source == source);
+            let own = self.lfos[i].next_if(wave_wanted, settings.rate, sample_rate, settings.shape);
             let out = settings.shared.unwrap_or(own);
             let fade = crate::lfo::fade_gain(settings.fade_ms, self.since_start_s);
             lfo[i] = LfoOut { wave: out.wave * fade, random: out.random * fade };
@@ -688,7 +692,7 @@ impl VoicePool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulation::{ModDest, ModSource};
+    use crate::modulation::ModDest;
 
     const SR: f32 = 48_000.0;
     /// An LFO at 1 Hz, sine, no Fade, Retrigger on.

@@ -113,11 +113,18 @@ impl Lfo {
     /// One sample of output, then advance by `rate_hz`.
     /// `shape` runs 0..=1: 0 = sine, ⅓ = triangle, ⅔ = saw, 1 = square.
     pub fn next(&mut self, rate_hz: f32, sample_rate: f32, shape: f32) -> LfoOut {
+        self.next_if(true, rate_hz, sample_rate, shape)
+    }
+
+    /// The same, but without working out the wave (it comes out as 0) unless
+    /// `wave_wanted`. The wave is the slow part, and often nothing uses it. The cycle and
+    /// the random levels carry on as normal, so it can be wanted again at any moment.
+    pub fn next_if(&mut self, wave_wanted: bool, rate_hz: f32, sample_rate: f32, shape: f32) -> LfoOut {
         // How much of one cycle a jump takes at this speed.
         let edge = (EDGE_S * rate_hz).clamp(1e-6, 0.5);
         let ramp = (self.phase / edge).min(1.0);
         let out = LfoOut {
-            wave: wave(self.phase, shape, edge),
+            wave: if wave_wanted { wave(self.phase, shape, edge) } else { 0.0 },
             random: self.random_from + (self.random_to - self.random_from) * ramp,
         };
 
@@ -320,6 +327,18 @@ mod tests {
         assert!(close(SyncDivision::Bars8.phase_at(16.0, 4.0), 0.5)); // halfway through 32 beats
         assert!(close(SyncDivision::Bars8.phase_at(32.0, 4.0), 0.0));
         assert!(close(SyncDivision::Bar1.phase_at(-1.0, 4.0), 0.75)); // pre-roll before bar 1
+    }
+
+    #[test]
+    fn skipping_the_wave_changes_nothing_else() {
+        let (mut full, mut skipping) = (Lfo::default(), Lfo::default());
+        // A new cycle every 480 samples, skipping the wave for every other stretch of 700.
+        for i in 0..10_000 {
+            let wanted = (i / 700) % 2 == 0;
+            let (a, b) = (full.next(100.0, SR, 0.2), skipping.next_if(wanted, 100.0, SR, 0.2));
+            assert_eq!(a.random, b.random);
+            assert_eq!(b.wave, if wanted { a.wave } else { 0.0 });
+        }
     }
 
     /// The wave output only, for the tests that just need that.
