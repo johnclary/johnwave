@@ -3,6 +3,9 @@
 Written against commit `6bc4b59` (Dec 4, 2026) by reading the code. Nothing has been
 built or tested yet. Line numbers are from that commit, so go by the names if they've moved.
 
+Updated Dec 27, 2026, after the performance pass on `johnwave-performance`. That added the
+measuring tests in `johnwave/src/bench.rs` and `read_params()`, both used below.
+
 ## Goal
 
 One automatable **Morph** knob that blends the whole sound between two versions of a
@@ -125,14 +128,21 @@ Make each step its own commit, with `cargo test` passing.
 
 Run `cargo test` and a release bundle before changing anything. Note any existing failures.
 
+Then run the measuring tests, and keep what they print to compare against later:
+
+```text
+cargo test --release -p johnwave bench:: -- --ignored --nocapture --test-threads=1
+```
+
 ### 1. Pull the settings into one struct (no change in sound)
 
 Add `johnwave/src/ab.rs` with a `Copy` struct, `Patch`, holding every morphed setting in
 plain units, including the 16 slots as `(SlotSource, SlotDest, f32)`. Leave out Voice Mode,
 Bend Range and Porta Legato.
 
-Move the reads in `process()` into a function that builds A's `Patch` once per sample from
-the smoothers and fades. Then build `VoiceParams`, gain and pan from that `Patch`.
+`read_params()` already reads every knob except Gain and Pan once per sample and returns
+`VoiceParams`. Split it in two: build A's `Patch` from the smoothers and fades, then build
+`VoiceParams`, gain and pan from that `Patch`.
 
 Three reads happen outside the per-sample block and need care:
 
@@ -146,6 +156,10 @@ Three reads happen outside the per-sample block and need care:
 
 In `ab.rs`, write `blend(params, a, b, m) -> Patch` using the rules above. Keep it a pure
 function so it can be tested without the plugin. Return `a` unchanged at `m == 0`.
+
+While Morph is parked partway, the blend's `powf` calls give the same answers every sample.
+If they show up in the `speed` test, remember each knob's result until `a`, `b` or `t`
+changes, the way `unison::DetuneMemo` does. (`shared::memo::Memo` only watches one input.)
 
 ### 3. Storing B
 
@@ -164,17 +178,18 @@ pub patch_b: Arc<RwLock<Option<Snapshot>>>,
 - Missing fields fall back to their defaults (`#[serde(default)]`), so parameters added
   later don't break old patches.
 - Add `serde` with `derive` to the workspace. It's already in `Cargo.lock` indirectly.
-- **Check:** `RwLock` and `Arc` persist support was confirmed in the docs for older
-  nice-plug versions, not 0.4.2. If it's missing, implement `PersistentField` directly.
+- `Arc<RwLock<T>>` can be persisted as it is in nice-plug 0.4.2 (checked in its source), as
+  long as `T` can be serialized. No custom `PersistentField` is needed.
 
 On the audio thread, call `try_read()` once per block and copy the snapshot into a field on
 `Johnwave`. If the lock is busy, keep the previous copy. The window thread should hold the
 write lock only for the assignment, after building the snapshot.
 
-A project saved without `patch_b` must load with B empty. **Check** what happens when such
-a state is loaded into an instance that already has a B: if the field is left untouched,
-the old B would linger. Clear it if so, for example by inserting a null field in
-`filter_state`.
+A project saved without `patch_b` must load with B empty. nice-plug 0.4.2 only sets the
+fields it finds in the saved state (checked in its source), so loading an old project into
+an instance that already has a B would leave that B in place. Clear it in `filter_state`:
+if `state.fields` has no `patch_b`, insert it with the text `null`, which loads as `None`.
+Add a test for this.
 
 ### 4. The Morph parameter
 
@@ -232,8 +247,10 @@ Unit tests in `ab.rs`:
   to defaults.
 - `ab_morph` and `morph` both exist as separate parameter ids.
 
-One audio check: render a fixed note sequence through the old and new per-sample paths with
-no B stored, and compare the output sample by sample.
+One audio check: with no B stored, the `fingerprint` test must print the same numbers as in
+step 0, on the same computer. Run it after every step. It renders each setup through
+`read_params()` and the voices, so it doesn't cover Gain and Pan: check those with a unit
+test.
 
 ## Check in Ableton
 
@@ -246,8 +263,9 @@ no B stored, and compare the output sample by sample.
    B, since Live may not mark the set as unsaved.
 5. Duplicate the track. Each copy has its own B.
 6. Automate Morph and export. The export matches playback.
-7. Compare CPU with 8 voices held: today's build, Morph 0%, and Morph 50%. If 50% is
-   noticeably heavier, work out the blend every 16 samples and ramp between.
+7. Compare CPU with 8 voices held: today's build, Morph 0%, and Morph 50%. Add a Morph 50%
+   setup to the `speed` test too. If 50% is noticeably heavier, first remember results as in
+   step 2, and only then work out the blend every 16 samples and ramp between.
 8. Try the rack workflow below.
 
 ### Rack workflow this should support
