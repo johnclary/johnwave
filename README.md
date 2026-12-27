@@ -143,3 +143,7 @@ Then rescan in your DAW.
 - show mod adjustments in readout
 - ability to mod mod env shape
 - 2× oversampling around the filter, to cut back on Drive's aliasing turns
+
+## notes to self about peformance
+
+- test track baseline. unison on, poly, track A; all other plugins off. pushing 5%
