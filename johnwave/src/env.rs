@@ -16,6 +16,8 @@ const MIN_TIME_S: f32 = 0.001;
 const TIME_CONSTANTS: f32 = 4.6;
 /// Below this the envelope is treated as silent (about −100 dB).
 const SILENCE: f32 = 1e-5;
+/// This close to where it's heading, a decay or release has arrived (about −180 dB).
+const ARRIVED: f32 = 1e-9;
 
 /// The longest each amp envelope stage can be, in seconds (the knobs' top ends).
 /// Modulation can't push a time past these.
@@ -119,10 +121,19 @@ impl Adsr {
 }
 
 /// One step of an exponential glide from `level` toward `target`.
+///
+/// On its own the maths never quite arrives, just gets ever closer. Heading for 0 (a held
+/// note with Sustain at 0), that leads to numbers so tiny that some CPUs take far longer
+/// over them, in everything they touch. So the last sliver is skipped.
 fn approach(level: f32, target: f32, time_s: f32, sample_rate: f32) -> f32 {
     let samples = time_s.max(MIN_TIME_S) * sample_rate / TIME_CONSTANTS;
     let coef = (-1.0 / samples).exp();
-    target + (level - target) * coef
+    let distance = (level - target) * coef;
+    if distance.abs() < ARRIVED {
+        target
+    } else {
+        target + distance
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +186,23 @@ mod tests {
         let peak_at = out.iter().position(|&x| x >= 1.0).unwrap();
         let expected = (SETTINGS.attack_s * SR) as usize;
         assert!(peak_at.abs_diff(expected) <= 1, "peaked at sample {peak_at}");
+    }
+
+    #[test]
+    fn decaying_to_nothing_really_gets_there() {
+        // A held note with Sustain at 0: the level must reach 0 itself, without passing
+        // through "subnormal" numbers, the tiny ones that some CPUs are slow with.
+        let settings = AdsrSettings { sustain: 0.0, ..SETTINGS };
+        let mut env = Adsr::default();
+        env.trigger();
+        for i in 0..(5.0 * SR) as usize {
+            let level = env.next(&settings, SR);
+            assert!(!level.is_subnormal(), "subnormal level {level:e} at sample {i}");
+        }
+        assert_eq!(env.level, 0.0);
+        // It's still held, so turning Sustain up brings it back.
+        assert!(!env.is_idle());
+        assert!(run(&mut env, 1.0).last().unwrap() > &0.49);
     }
 
     #[test]
