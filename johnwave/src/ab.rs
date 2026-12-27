@@ -9,8 +9,9 @@ use crate::lfo::SyncDivision;
 use crate::modulation::{Routes, Section, SlotDest, SlotSource, MATRIX_SLOTS};
 use crate::unison::MAX_VOICES;
 use crate::{LfoParams, SynthParams};
-use nice_plug::prelude::{Enum, FloatParam, Param};
+use nice_plug::prelude::{Enum, FloatParam, Param, ParamSetter};
 use serde::{Deserialize, Deserializer, Serialize};
+use shared::widgets;
 
 /// Every setting A/B blends, in the same units as its knob. Voice Mode, Bend Range and
 /// Porta Legato aren't here: they always follow the knobs.
@@ -114,6 +115,46 @@ pub struct SlotPatch {
     #[serde(with = "saved_choice")]
     pub dest: SlotDest,
     pub amount: f32,
+}
+
+/// Store B: copy the knobs, as they stand, into B.
+#[allow(dead_code)] // The window's buttons come next.
+pub fn store_b(p: &SynthParams) {
+    set_b(p, Patch::from_values(p));
+}
+
+/// Swap A and B, so B can be edited with the knobs. Does nothing while B is empty. Morph
+/// stays where it is.
+#[allow(dead_code)]
+pub fn swap(p: &SynthParams, setter: &ParamSetter) {
+    // Read both before changing anything: the DAW may take a moment to pass the new knob
+    // values back, so the knobs can't be trusted once we've started turning them.
+    let a = Patch::from_values(p);
+    let Some(b) = *p.patch_b.read().expect(LOCK) else {
+        return;
+    };
+    b.turn_knobs(p, setter);
+    set_b(p, a);
+}
+
+fn set_b(p: &SynthParams, patch: Patch) {
+    // The lock is let go at the end of this line. The audio thread never waits for it.
+    *p.patch_b.write().expect(LOCK) = Some(patch);
+}
+
+/// A lock only breaks if a thread crashes while holding it. Nothing here can.
+const LOCK: &str = "B's lock is never held while anything can fail";
+
+/// Turn one knob to `value`, unless it's there already.
+fn turn<P: Param>(setter: &ParamSetter, knob: &P, value: P::Plain) {
+    if knob.unmodulated_plain_value() != value {
+        widgets::set(setter, knob, value);
+    }
+}
+
+/// The reverse of `amount`.
+fn switch(amount: f32) -> bool {
+    amount >= 0.5
 }
 
 impl Default for Patch {
@@ -250,6 +291,82 @@ impl Patch {
                 let slot = &p.mod_slots[i];
                 SlotPatch { source: slot.source.value(), dest: slot.dest.value(), amount: slot.amount.value() }
             }),
+        }
+    }
+
+    /// Turn the knobs to this patch: the reverse of `from_values`. Knobs that are already
+    /// there are left alone, so the DAW only hears about real changes.
+    fn turn_knobs(self, p: &SynthParams, setter: &ParamSetter) {
+        // Listing every field, with no `..`, means a setting added to `Patch` later won't
+        // compile until it's handled here too.
+        let Patch {
+            morph, skew, coarse, fine, osc2_amount, osc2_morph, osc2_skew, osc2_coarse, osc2_fine,
+            osc2_sync, osc2_ring, osc_mix, noise, noise_color, unison_on, unison_voices,
+            unison_detune, unison_width, lfos, filter_type, filter_slope, cutoff, resonance,
+            filter_drive, filter2_amount, filter_parallel, filter2_type, filter2_slope, cutoff2,
+            resonance2, filter2_drive, crush_amount, crush_bits, crush_steps, crush_mix,
+            mod_env_attack, mod_env_decay, mod_env_sustain, mod_env_release, attack, decay, sustain,
+            release, gain, pan, porta, slots,
+        } = self;
+        turn(setter, &p.morph, morph);
+        turn(setter, &p.skew, skew);
+        turn(setter, &p.coarse, coarse);
+        turn(setter, &p.fine, fine);
+        turn(setter, &p.osc2_on, switch(osc2_amount));
+        turn(setter, &p.osc2_morph, osc2_morph);
+        turn(setter, &p.osc2_skew, osc2_skew);
+        turn(setter, &p.osc2_coarse, osc2_coarse);
+        turn(setter, &p.osc2_fine, osc2_fine);
+        turn(setter, &p.osc2_sync, osc2_sync);
+        turn(setter, &p.osc2_ring, switch(osc2_ring));
+        turn(setter, &p.osc_mix, osc_mix);
+        turn(setter, &p.noise, noise);
+        turn(setter, &p.noise_color, noise_color);
+        turn(setter, &p.unison_on, unison_on);
+        turn(setter, &p.unison_voices, unison_voices);
+        turn(setter, &p.unison_detune, unison_detune);
+        turn(setter, &p.unison_width, unison_width);
+        for (knobs, lfo) in p.lfos().into_iter().zip(lfos) {
+            let LfoPatch { rate, shape, retrigger, sync, division, fade } = lfo;
+            turn(setter, &knobs.rate, rate);
+            turn(setter, &knobs.shape, shape);
+            turn(setter, &knobs.retrigger, retrigger);
+            turn(setter, &knobs.sync, sync);
+            turn(setter, &knobs.division, division);
+            turn(setter, &knobs.fade, fade);
+        }
+        turn(setter, &p.filter_type, filter_type);
+        turn(setter, &p.filter_slope, filter_slope);
+        turn(setter, &p.cutoff, cutoff);
+        turn(setter, &p.resonance, resonance);
+        turn(setter, &p.filter_drive, filter_drive);
+        turn(setter, &p.filter2_on, switch(filter2_amount));
+        turn(setter, &p.filter_parallel, switch(filter_parallel));
+        turn(setter, &p.filter2_type, filter2_type);
+        turn(setter, &p.filter2_slope, filter2_slope);
+        turn(setter, &p.cutoff2, cutoff2);
+        turn(setter, &p.resonance2, resonance2);
+        turn(setter, &p.filter2_drive, filter2_drive);
+        turn(setter, &p.crush_on, switch(crush_amount));
+        turn(setter, &p.crush_bits, crush_bits);
+        turn(setter, &p.crush_steps, crush_steps);
+        turn(setter, &p.crush_mix, crush_mix);
+        turn(setter, &p.mod_env_attack, mod_env_attack);
+        turn(setter, &p.mod_env_decay, mod_env_decay);
+        turn(setter, &p.mod_env_sustain, mod_env_sustain);
+        turn(setter, &p.mod_env_release, mod_env_release);
+        turn(setter, &p.attack, attack);
+        turn(setter, &p.decay, decay);
+        turn(setter, &p.sustain, sustain);
+        turn(setter, &p.release, release);
+        turn(setter, &p.gain, gain);
+        turn(setter, &p.pan, pan);
+        turn(setter, &p.porta, porta);
+        for (knobs, slot) in p.mod_slots.iter().zip(slots) {
+            let SlotPatch { source, dest, amount } = slot;
+            turn(setter, &knobs.source, source);
+            turn(setter, &knobs.dest, dest);
+            turn(setter, &knobs.amount, amount);
         }
     }
 
@@ -514,6 +631,7 @@ mod tests {
     use crate::voice::Porta;
     use nice_plug::prelude::*;
     use std::collections::BTreeMap;
+    use std::sync::Mutex;
 
     /// A synth with every knob somewhere different, moved there the way a DAW would. With
     /// `jump` off, the smoothers are left on their way there from the default patch.
@@ -684,8 +802,13 @@ mod tests {
             slots: a.slots,
             ..all_on(halfway)
         };
-        // Compared as text, piece by piece, so numbers can be a rounding error apart.
-        let (got, expected) = (format!("{:#?}", blend_all(&a, &b, 0.5)), format!("{expected:#?}"));
+        assert_close(&blend_all(&a, &b, 0.5), &expected);
+    }
+
+    /// Checks that two patches match, allowing numbers to be a rounding error apart.
+    fn assert_close(got: &Patch, expected: &Patch) {
+        // Compared as text, piece by piece.
+        let (got, expected) = (format!("{got:#?}"), format!("{expected:#?}"));
         assert_eq!(got.lines().count(), expected.lines().count());
         for (got, expected) in got.lines().zip(expected.lines()) {
             let number = |line: &str| line.rsplit(' ').next().and_then(|n| n.trim_end_matches(',').parse::<f32>().ok());
@@ -1036,5 +1159,106 @@ mod tests {
         let ids: Vec<String> = SynthParams::default().param_map().into_iter().map(|(id, ..)| id).collect();
         assert!(ids.contains(&"morph".to_string())); // Shape
         assert_eq!(ids.last().unwrap(), "ab_morph");
+    }
+
+    /// Stands in for the DAW. Like a real one, it doesn't change a knob straight away: the
+    /// changes wait until `deliver`.
+    #[derive(Default)]
+    struct FakeDaw {
+        changes: Mutex<Vec<(ParamPtr, f32)>>,
+    }
+
+    impl GuiContextInner for FakeDaw {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Vst3
+        }
+        unsafe fn raw_begin_set_parameter(&self, _: ParamPtr) {}
+        unsafe fn raw_set_parameter_normalized(&self, knob: ParamPtr, position: f32) {
+            self.changes.lock().unwrap().push((knob, position));
+        }
+        unsafe fn raw_end_set_parameter(&self, _: ParamPtr) {}
+        fn get_state(&self) -> PluginState {
+            unimplemented!()
+        }
+        fn set_state(&self, _: PluginState) {
+            unimplemented!()
+        }
+        fn request_restart(&self) {}
+    }
+
+    impl FakeDaw {
+        /// Make the changes, and say how many there were.
+        fn deliver(&self) -> usize {
+            let changes = std::mem::take(&mut *self.changes.lock().unwrap());
+            for &(knob, position) in &changes {
+                // Safe because the tests keep the parameters around for longer than this.
+                unsafe { knob._internal_set_normalized_value(position) };
+            }
+            changes.len()
+        }
+    }
+
+    /// Knobs scattered by `position`, B empty.
+    fn params_at(position: impl Fn(usize) -> f32) -> SynthParams {
+        let params = SynthParams::default();
+        for (i, (_, knob, _)) in params.param_map().into_iter().enumerate() {
+            // Safe because `params` is still here.
+            unsafe { knob._internal_set_normalized_value(position(i)) };
+        }
+        params
+    }
+
+    fn stored(params: &SynthParams) -> Option<Patch> {
+        *params.patch_b.read().unwrap()
+    }
+
+    #[test]
+    fn store_b_copies_the_knobs() {
+        let params = params_at(position_a);
+        assert_eq!(stored(&params), None);
+        store_b(&params);
+        assert_eq!(stored(&params), Some(a_and_b().0));
+    }
+
+    #[test]
+    fn swap_exchanges_a_and_b() {
+        let (params, daw) = (params_at(position_a), FakeDaw::default());
+        let (a, b) = a_and_b();
+        let never_morphed = |p: &SynthParams| {
+            (p.voice_mode.value() == crate::VoiceMode::Mono, p.bend_range.value(), p.porta_legato.value(), p.ab_morph.value())
+        };
+        let before = never_morphed(&params);
+        *params.patch_b.write().unwrap() = Some(b);
+
+        swap(&params, &ParamSetter::new(&daw));
+        // The old knobs are in B, even though the DAW hasn't turned them yet.
+        assert_eq!(stored(&params), Some(a));
+        assert_eq!(Patch::from_values(&params), a);
+        assert!(daw.deliver() > 80);
+        assert_close(&Patch::from_values(&params), &b);
+
+        // Swapping again puts everything back.
+        swap(&params, &ParamSetter::new(&daw));
+        daw.deliver();
+        assert_close(&Patch::from_values(&params), &a);
+        assert_close(&stored(&params).unwrap(), &b);
+        assert_eq!(never_morphed(&params), before);
+    }
+
+    #[test]
+    fn swap_only_turns_the_knobs_that_differ() {
+        let (params, daw) = (params_at(position_a), FakeDaw::default());
+        // Nothing to swap with.
+        swap(&params, &ParamSetter::new(&daw));
+        assert_eq!((daw.deliver(), stored(&params)), (0, None));
+        // The same on both sides.
+        store_b(&params);
+        swap(&params, &ParamSetter::new(&daw));
+        assert_eq!(daw.deliver(), 0);
+        // Two settings apart.
+        let a = Patch::from_values(&params);
+        *params.patch_b.write().unwrap() = Some(Patch { cutoff: 500.0, crush_amount: 1.0 - a.crush_amount, ..a });
+        swap(&params, &ParamSetter::new(&daw));
+        assert_eq!(daw.deliver(), 2);
     }
 }
