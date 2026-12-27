@@ -7,6 +7,8 @@ members = ["johnwave", "johnverb", "johncoder", "shared", "xtask"]
 shared = { path = "shared" }
 nice-plug = "0.4.2"
 nice-plug-egui = "0.6.0"
+# Turns data into text to save it, and back. `derive` writes that code for our own structs.
+serde = { version = "1.0", features = ["derive"] }
 # Must match the egui version nice-plug-egui is built on.
 egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }
 

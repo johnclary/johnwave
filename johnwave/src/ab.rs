@@ -7,15 +7,22 @@
 use crate::filter::{FilterSlope, FilterType};
 use crate::lfo::SyncDivision;
 use crate::modulation::{Routes, Section, SlotDest, SlotSource, MATRIX_SLOTS};
+use crate::unison::MAX_VOICES;
 use crate::{LfoParams, SynthParams};
-use nice_plug::prelude::{FloatParam, Param};
+use nice_plug::prelude::{Enum, FloatParam, Param};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Every setting A/B blends, in the same units as its knob. Voice Mode, Bend Range and
 /// Porta Legato aren't here: they always follow the knobs.
 ///
 /// `Copy` means it's just numbers, with nothing allocated, so the audio thread can pass it
 /// around freely.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// B is saved in projects as this struct, written out as text by `serde`. The field names
+/// are part of what's saved, so they must never change. `serde(default)` fills in anything
+/// a saved B is missing from the default patch, so new settings can be added.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Patch {
     pub morph: f32,
     pub skew: f32,
@@ -43,7 +50,9 @@ pub struct Patch {
 
     pub lfos: [LfoPatch; 2],
 
+    #[serde(with = "saved_choice")]
     pub filter_type: FilterType,
+    #[serde(with = "saved_choice")]
     pub filter_slope: FilterSlope,
     pub cutoff: f32,
     pub resonance: f32,
@@ -51,7 +60,9 @@ pub struct Patch {
 
     pub filter2_amount: f32,
     pub filter_parallel: f32,
+    #[serde(serialize_with = "saved_choice::serialize", deserialize_with = "load_filter2_type")]
     pub filter2_type: FilterType,
+    #[serde(with = "saved_choice")]
     pub filter2_slope: FilterSlope,
     pub cutoff2: f32,
     pub resonance2: f32,
@@ -77,26 +88,106 @@ pub struct Patch {
     /// In ms.
     pub porta: f32,
 
+    #[serde(deserialize_with = "load_slots")]
     pub slots: [SlotPatch; MATRIX_SLOTS],
 }
 
-/// One LFO's settings.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One LFO's settings. Saved as part of `Patch`, so the same rules apply.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LfoPatch {
     pub rate: f32,
     pub shape: f32,
     pub retrigger: bool,
     pub sync: bool,
+    #[serde(with = "saved_choice")]
     pub division: SyncDivision,
     pub fade: f32,
 }
 
-/// One mod matrix slot. The amount is −1..=1, like its knob.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One mod matrix slot. The amount is −1..=1, like its knob. Saved as part of `Patch` too.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SlotPatch {
+    #[serde(with = "saved_choice")]
     pub source: SlotSource,
+    #[serde(with = "saved_choice")]
     pub dest: SlotDest,
     pub amount: f32,
+}
+
+impl Default for Patch {
+    /// The patch a new johnwave starts with.
+    fn default() -> Self {
+        Self::from_values(&SynthParams::default())
+    }
+}
+
+impl Default for LfoPatch {
+    fn default() -> Self {
+        Patch::default().lfos[0]
+    }
+}
+
+impl Default for SlotPatch {
+    fn default() -> Self {
+        Self { source: SlotSource::Off, dest: SlotDest::Off, amount: 0.0 }
+    }
+}
+
+/// Saves a choice from a list as its `#[id]`, like the knobs do, so the lists can be
+/// reordered without changing what a saved B means.
+mod saved_choice {
+    use super::*;
+    use crate::modulation::enum_id;
+    use serde::Serializer;
+
+    /// What to use for an id we don't know, such as one from a newer version.
+    pub trait Fallback: Enum + Copy {
+        const FALLBACK: Self;
+    }
+    impl Fallback for FilterType {
+        const FALLBACK: Self = FilterType::LowPass;
+    }
+    impl Fallback for FilterSlope {
+        const FALLBACK: Self = FilterSlope::Db12;
+    }
+    impl Fallback for SyncDivision {
+        const FALLBACK: Self = SyncDivision::Quarter;
+    }
+    impl Fallback for SlotSource {
+        const FALLBACK: Self = SlotSource::Off;
+    }
+    impl Fallback for SlotDest {
+        const FALLBACK: Self = SlotDest::Off;
+    }
+
+    pub fn serialize<T: Enum + Copy, S: Serializer>(choice: &T, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(enum_id(*choice))
+    }
+
+    pub fn deserialize<'de, T: Fallback, D: Deserializer<'de>>(from: D) -> Result<T, D::Error> {
+        load_or(from, T::FALLBACK)
+    }
+
+    /// The choice with the saved id, or `fallback` if there isn't one.
+    pub fn load_or<'de, T: Enum, D: Deserializer<'de>>(from: D, fallback: T) -> Result<T, D::Error> {
+        let id = String::deserialize(from)?;
+        let index = T::ids().and_then(|ids| ids.iter().position(|&known| known == id));
+        Ok(index.map_or(fallback, T::from_index))
+    }
+}
+
+/// Filter 2 starts as a high-pass, unlike Filter 1.
+fn load_filter2_type<'de, D: Deserializer<'de>>(from: D) -> Result<FilterType, D::Error> {
+    saved_choice::load_or(from, FilterType::HighPass)
+}
+
+/// The mod slots. The matrix may grow one day, so a list of another length is fine: missing
+/// slots are Off and extra ones are dropped.
+fn load_slots<'de, D: Deserializer<'de>>(from: D) -> Result<[SlotPatch; MATRIX_SLOTS], D::Error> {
+    let saved = Vec::<SlotPatch>::deserialize(from)?;
+    Ok(std::array::from_fn(|i| saved.get(i).copied().unwrap_or_default()))
 }
 
 /// A switch as an amount: 0 = off, 1 = on.
@@ -162,9 +253,10 @@ impl Patch {
         }
     }
 
-    /// How many copies each voice plays. Unison off means one, the plain sound.
+    /// How many copies each voice plays. Unison off means one, the plain sound. The clamp is
+    /// for a saved B with a number the knob can't reach.
     pub fn unison_copies(&self) -> usize {
-        if self.unison_on { self.unison_voices as usize } else { 1 }
+        if self.unison_on { self.unison_voices.clamp(1, MAX_VOICES as i32) as usize } else { 1 }
     }
 
     /// The mod matrix slots, as routes.
@@ -362,6 +454,7 @@ mod tests {
     use crate::bench::synth;
     use crate::modulation::{self, ModDest, ModSources, MAX_ROUTES};
     use nice_plug::prelude::*;
+    use std::collections::BTreeMap;
 
     /// A synth with every knob somewhere different, moved there the way a DAW would. With
     /// `jump` off, the smoothers are left on their way there from the default patch.
@@ -668,5 +761,139 @@ mod tests {
         let (_, routes) = blend(&p, &a, &b, 0.5);
         assert_eq!(routes.iter().count(), MAX_ROUTES);
         assert_eq!(routes.iter().filter(|r| r.dest == ModDest::Pitch).count(), MATRIX_SLOTS);
+    }
+
+    /// `patch` saved in a project as B, then loaded into a new synth.
+    fn save_and_load(patch: Patch) -> Option<Patch> {
+        let saved = SynthParams::default();
+        *saved.patch_b.write().unwrap() = Some(patch);
+        let mut state = state_with(saved.serialize_fields());
+        load(&mut state, &SynthParams::default())
+    }
+
+    fn state_with(fields: BTreeMap<String, String>) -> PluginState {
+        PluginState { version: String::new(), params: BTreeMap::new(), fields }
+    }
+
+    /// Load a project the way nice-plug does, and return the B that comes out.
+    fn load(state: &mut PluginState, into: &SynthParams) -> Option<Patch> {
+        crate::Johnwave::filter_state(state);
+        into.deserialize_fields(&state.fields);
+        *into.patch_b.read().unwrap()
+    }
+
+    /// Load a project whose saved B is this text.
+    fn load_text(b: &str) -> Option<Patch> {
+        load(&mut state_with([("patch_b".to_string(), b.to_string())].into()), &SynthParams::default())
+    }
+
+    #[test]
+    fn b_survives_saving_and_loading() {
+        let (a, b) = a_and_b();
+        for patch in [a, b, all_on(a), Patch::default()] {
+            assert_eq!(save_and_load(patch), Some(patch));
+        }
+        // Every choice in the longest list comes back as itself.
+        for i in 0..SlotDest::variants().len() {
+            let patch = with_slots(a, &[slot(SlotSource::Lfo2, SlotDest::from_index(i), 0.5)]);
+            assert_eq!(save_and_load(patch), Some(patch));
+        }
+    }
+
+    #[test]
+    fn a_project_without_b_empties_it() {
+        // An older project, opened in a synth that already has a B.
+        let params = SynthParams::default();
+        *params.patch_b.write().unwrap() = Some(Patch::default());
+        let mut fields = params.serialize_fields();
+        fields.remove("patch_b");
+        assert_eq!(load(&mut state_with(fields), &params), None);
+
+        // One saved with B empty does the same.
+        *params.patch_b.write().unwrap() = Some(Patch::default());
+        let fields = SynthParams::default().serialize_fields();
+        assert_eq!(load(&mut state_with(fields), &params), None);
+    }
+
+    #[test]
+    fn missing_settings_and_unknown_choices_get_the_defaults() {
+        let default = Patch::default();
+        assert_eq!(load_text("{}"), Some(default));
+        let text = r#"{"cutoff": 500.0, "filter_type": "bp", "filter2_type": "??", "filter_slope": "??",
+            "lfos": [{"rate": 3.0, "division": "??"}, {"division": "1bar"}], "from_the_future": 1,
+            "slots": [{"source": "lfo", "dest": "??", "amount": 0.5}, {"source": "vel", "dest": "pitch"}]}"#;
+        let got = load_text(text).expect("it should still load");
+        let mut expected = with_slots(
+            Patch { cutoff: 500.0, filter_type: FilterType::BandPass, ..default },
+            &[slot(SlotSource::Lfo, SlotDest::Off, 0.5), slot(SlotSource::Velocity, SlotDest::Pitch, 0.0)],
+        );
+        expected.lfos = [
+            LfoPatch { rate: 3.0, ..default.lfos[0] },
+            LfoPatch { division: SyncDivision::Bar1, ..default.lfos[0] },
+        ];
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn unknown_choices_fall_back_to_what_the_knobs_start_at() {
+        let text = r#"{"filter_type": "??", "filter_slope": "??", "filter2_type": "??", "filter2_slope": "??",
+            "lfos": [{"division": "??"}, {"division": "??"}]}"#;
+        let (got, default) = (load_text(text).unwrap(), Patch::default());
+        assert_eq!((got.filter_type, got.filter_slope), (default.filter_type, default.filter_slope));
+        assert_eq!((got.filter2_type, got.filter2_slope), (default.filter2_type, default.filter2_slope));
+        assert_eq!(got.lfos.map(|lfo| lfo.division), default.lfos.map(|lfo| lfo.division));
+    }
+
+    #[test]
+    fn an_impossible_voice_count_is_safe() {
+        let copies = |text: &str| load_text(text).unwrap().unison_copies();
+        assert_eq!(copies(r#"{"unison_on": true, "unison_voices": 99}"#), MAX_VOICES);
+        assert_eq!(copies(r#"{"unison_on": true, "unison_voices": -3}"#), 1);
+    }
+
+    #[test]
+    fn saved_names_never_change() {
+        // Renaming a field would lose that setting from every saved B. If this fails, put
+        // the old name back. New settings can be added to the list.
+        let params = SynthParams::default();
+        *params.patch_b.write().unwrap() = Some(Patch::default());
+        let text = params.serialize_fields()["patch_b"].clone();
+        // Every name in the text is in quotes with a colon after it.
+        let parts: Vec<&str> = text.split('"').collect();
+        let mut names: Vec<&str> = parts.windows(2).filter(|w| w[1].starts_with(':')).map(|w| w[0]).collect();
+        names.sort();
+        names.dedup();
+        let mut expected: Vec<&str> = "morph skew coarse fine osc2_amount osc2_morph osc2_skew osc2_coarse \
+            osc2_fine osc2_sync osc2_ring osc_mix noise noise_color unison_on unison_voices unison_detune \
+            unison_width lfos rate shape retrigger sync division fade filter_type filter_slope cutoff \
+            resonance filter_drive filter2_amount filter_parallel filter2_type filter2_slope cutoff2 \
+            resonance2 filter2_drive crush_amount crush_bits crush_steps crush_mix mod_env_attack \
+            mod_env_decay mod_env_sustain mod_env_release attack decay sustain release gain pan porta \
+            slots source dest amount"
+            .split_whitespace()
+            .collect();
+        expected.sort();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn the_audio_thread_keeps_its_copy_while_b_is_locked() {
+        let mut synth = synth(&[], 48_000.0);
+        let (a, b) = a_and_b();
+        *synth.params.patch_b.write().unwrap() = Some(a);
+        synth.update_patch_b();
+        assert_eq!(synth.patch_b, Some(a));
+
+        // The window is partway through changing it: don't wait.
+        let params = synth.params.clone();
+        let mut lock = params.patch_b.write().unwrap();
+        *lock = Some(b);
+        synth.update_patch_b();
+        assert_eq!(synth.patch_b, Some(a));
+
+        // Unlocked, the next block gets the new one.
+        drop(lock);
+        synth.update_patch_b();
+        assert_eq!(synth.patch_b, Some(b));
     }
 }

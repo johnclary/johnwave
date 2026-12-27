@@ -1,7 +1,7 @@
 use nice_plug::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 // Some of this is only used once Morph is connected.
 #[allow(dead_code)]
@@ -66,6 +66,9 @@ pub struct Johnwave {
     routing_fade: SwitchFade,
     /// Remembers where each unison copy is panned, until Width or the count changes.
     unison_pan: PanMemo,
+    /// The audio thread's own copy of the stored B patch, refreshed once per block.
+    #[allow(dead_code)] // Nothing plays it until Morph is connected.
+    patch_b: Option<Patch>,
     /// The plugin window's size and whether it's open.
     editor_state: Arc<EguiEditorState>,
     /// What the window's screen shows: the newest voice's oscillators, or nothing when
@@ -291,6 +294,12 @@ pub struct SynthParams {
     /// Which LFO the Modulation panel shows: `editor::LFO_TAB_1` or `LFO_TAB_2`.
     #[persist = "lfo_tab"]
     pub lfo_tab: Arc<AtomicU8>,
+
+    /// The stored B patch, or `None` while it's empty (see `ab.rs`). The lock keeps the
+    /// audio thread from reading it halfway through a change. The window should hold it
+    /// only long enough to swap in a finished patch.
+    #[persist = "patch_b"]
+    pub patch_b: Arc<RwLock<Option<Patch>>>,
 }
 
 impl SynthParams {
@@ -713,6 +722,7 @@ impl Default for SynthParams {
             screen_view: Arc::new(AtomicU8::new(editor::SCREEN_VIEW_WAVE)),
             filter_tab: Arc::new(AtomicU8::new(editor::FILTER_TAB_1)),
             lfo_tab: Arc::new(AtomicU8::new(editor::LFO_TAB_1)),
+            patch_b: Arc::new(RwLock::new(None)),
         }
     }
 }
@@ -808,6 +818,13 @@ fn migrate_mod_env_release(params: &mut BTreeMap<String, ParamValue>) {
     }
 }
 
+/// nice-plug only loads the fields a project has, so opening one from before B existed
+/// would leave the last project's B in place. This says it's empty instead (`null` is how
+/// `None` is saved).
+fn migrate_missing_b(fields: &mut BTreeMap<String, String>) {
+    fields.entry("patch_b".into()).or_insert_with(|| "null".into());
+}
+
 /// A bend smoother that starts with the wheel centred. 5 ms is quick enough to feel
 /// immediate but smooths out the jumps between MIDI bend messages.
 fn centred_bend() -> Smoother<f32> {
@@ -832,6 +849,7 @@ impl Default for Johnwave {
             filter2_fade: SwitchFade::default(),
             routing_fade: SwitchFade::default(),
             unison_pan: PanMemo::default(),
+            patch_b: None,
             editor_state: editor::default_state(),
             display: Arc::new(SharedScreen::default()),
             capture: Arc::new(OutputCapture::default()),
@@ -905,6 +923,15 @@ impl Johnwave {
         }
         let follow_song = !lfo.retrigger.value();
         self.free_lfos[i].synced_rate(lfo.division.value(), transport, follow_song)
+    }
+
+    /// Once per block: copy the stored B, in case it has changed. The audio thread can't
+    /// wait, so if the window is changing it right now, the last copy is used for one more
+    /// block.
+    fn update_patch_b(&mut self) {
+        if let Ok(stored) = self.params.patch_b.try_read() {
+            self.patch_b = *stored;
+        }
     }
 
     /// Once per block: pass what's being played to the window's screen, and ask it to
@@ -1111,6 +1138,7 @@ impl Plugin for Johnwave {
     fn filter_state(state: &mut PluginState) {
         migrate_fixed_knobs(&mut state.params);
         migrate_mod_env_release(&mut state.params);
+        migrate_missing_b(&mut state.fields);
     }
 
     /// The DAW asks for the window when you open the plugin.
@@ -1159,6 +1187,7 @@ impl Plugin for Johnwave {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        self.update_patch_b();
         let transport = context.transport();
         let lfo_rates = [self.update_lfo_rate(0, transport), self.update_lfo_rate(1, transport)];
         let mut next_event = context.next_event();
