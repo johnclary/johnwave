@@ -10,9 +10,15 @@ Grouped as they appear in the window, top to bottom.
 
 ### Header
 
-| Param      | Range       | Default | What it does                                                               |
-| ---------- | ----------- | ------- | -------------------------------------------------------------------------- |
-| Voice Mode | Poly / Mono | Poly    | Poly plays up to 8 notes at once. Mono plays one note, legato (see below). |
+| Param      | Range       | Default | What it does                                                                                           |
+| ---------- | ----------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| Voice Mode | Poly / Mono | Poly    | Poly plays up to 8 notes at once. Mono plays one note, legato (see below).                             |
+| Morph      | 0–100%      | 0%      | The **A–B** slider. Blends the whole sound from the knobs (A) to a stored patch (B). Can be automated. |
+| STORE B    | button      |         | Copies the knobs into B, replacing any B already there. This can't be undone.                          |
+| SWAP       | button      |         | Exchanges the knobs and B, so you can hear and edit B with the knobs.                                  |
+
+Morph and SWAP are greyed out until you store a B. See [Morphing between two
+patches](#morphing-between-two-patches).
 
 ### Oscillator
 
@@ -178,6 +184,64 @@ law, so loudness stays even across the sweep: at centre each side is at −3 dB,
 left or right puts the full level on that side only. With unison spreading the sound,
 Pan works as a balance between the two sides. All
 processing happens one sample at a time, so modulation is smooth with no stepping.
+
+### Morphing between two patches
+
+johnwave can hold two versions of a patch and blend between them with one slider:
+
+- **A** is the knobs, as you see them in the window.
+- **B** is a stored copy of the knobs. It's saved with the patch, and each copy of the
+  plugin has its own.
+
+To set one up:
+
+1. Make the sound you want at the B end and click **STORE B**.
+2. Change the knobs to the sound you want at the A end.
+3. Drag the slider between **A** and **B**, or automate **Morph** in your DAW.
+
+The knobs always show and change A, even with Morph turned up, and so do their mod arcs.
+STORE B copies the knobs too, not the blend you're hearing. The filter curve on the FREQ
+screen does follow the blend. With Morph at 0%, or no B stored, B has no effect.
+
+To edit B, click **SWAP**, turn the knobs, then click SWAP again. Morph stays where it is,
+so at 0% you hear B while you edit it.
+
+**What blends and what jumps.** Most settings glide, moving the way their knob would.
+Some have nothing in between, so they switch over partway, usually at 50%, and may click
+on a held note:
+
+- both Coarse knobs, so you don't hear a pitch slide
+- filter Type and Slope
+- Osc 2's SYNC
+- the number of unison voices
+- each LFO's SYNC, Sync rate and RETRIG
+
+**Sections on in only one patch.** If Osc 2, Filter 2 or Crush is on in just A or just B,
+it fades in or out with its knobs held at that patch's settings.
+
+**Mod routes.** A's routes fade out as B's fade in, so each patch can use all 16 slots.
+
+**What isn't part of it.** Voice Mode, Bend and Porta's LEGATO always follow the window.
+They aren't stored in B, and SWAP leaves them alone.
+
+Some things to watch for:
+
+- **Undo.** Your DAW's undo covers the knobs but not B. Undoing a SWAP puts the knobs back
+  but leaves B holding the same sound, so the old B is lost. Click SWAP again instead.
+- **Swapping while a note plays** can cause a brief glitch.
+- **Clicking SWAP twice very quickly** could lose one of the patches, if the DAW hasn't
+  finished moving the knobs from the first click.
+
+**With an Ableton rack.** Live can't fade between macro variations, but Morph can stand in
+for that if your macros control johnwave's knobs:
+
+1. Recall the variation you want as B and click STORE B.
+2. Recall the variation you want as A.
+3. Map Morph to a spare macro, and exclude that macro from variations so recalling one
+   doesn't move it.
+
+If Morph isn't listed on the device in Live, click Configure and move the slider in
+johnwave's window to add it.
 
 ### The morphing oscillator
 
@@ -602,7 +666,8 @@ gridlines at 100 Hz, 1 kHz and 10 kHz.
 - **FILTER**: the filter's response curve, showing what it lets through at each
   frequency (−36 to +24 dB, with 0 dB at the faint line across). With Filter 2 on it
   shows both filters together, serial or parallel. While a note plays, it follows that
-  note's cutoffs and resonances, mod routes and all. Otherwise it shows the knobs.
+  note's cutoffs and resonances, mod routes and all. Otherwise it shows the knobs, blended
+  with B if Morph is up.
 - **OUT**: a live spectrum of the output behind the curve, as a soft filled hill. It has
   its own scale, from 0 dBFS at the top to −90 dBFS at the bottom.
 
