@@ -103,6 +103,45 @@ pub enum ModDest {
     NoiseColor,
 }
 
+/// A part of the synth with its own on/off switch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Section {
+    Osc2,
+    Unison,
+    Filter2,
+    Crush,
+}
+
+impl ModDest {
+    /// The section this setting belongs to, or `None` if it's always in use.
+    pub fn section(self) -> Option<Section> {
+        match self {
+            ModDest::Osc2Morph
+            | ModDest::Osc2Skew
+            | ModDest::Osc2Pitch
+            | ModDest::Osc2Fine
+            | ModDest::OscMix => Some(Section::Osc2),
+            ModDest::UnisonDetune => Some(Section::Unison),
+            ModDest::Cutoff2 | ModDest::Resonance2 | ModDest::Drive2 => Some(Section::Filter2),
+            ModDest::CrushBits | ModDest::CrushSteps | ModDest::CrushMix => Some(Section::Crush),
+            ModDest::Morph
+            | ModDest::Skew
+            | ModDest::Cutoff
+            | ModDest::Resonance
+            | ModDest::Drive
+            | ModDest::Pitch
+            | ModDest::Fine
+            | ModDest::AmpAttack
+            | ModDest::AmpDecay
+            | ModDest::AmpSustain
+            | ModDest::AmpRelease
+            | ModDest::Porta
+            | ModDest::Noise
+            | ModDest::NoiseColor => None,
+        }
+    }
+}
+
 impl Dest for ModDest {
     fn max_amount(self) -> f32 {
         match self {
@@ -429,12 +468,12 @@ impl MatrixSlot for ModSlotParams {
     }
 }
 
-/// The matrix as a list of routes, with room for one per slot.
-pub type Routes = shared::modulation::Routes<ModSource, ModDest, MATRIX_SLOTS>;
+/// Room for one route per matrix slot, twice over: partway between A and B, both patches'
+/// routes are in use (see `ab::blend`).
+pub const MAX_ROUTES: usize = MATRIX_SLOTS * 2;
 
-/// Room for one route per matrix slot.
-#[cfg(test)]
-const MAX_ROUTES: usize = MATRIX_SLOTS;
+/// The matrix as a list of routes.
+pub type Routes = shared::modulation::Routes<ModSource, ModDest, MAX_ROUTES>;
 
 /// One voice's source values for the current sample.
 #[derive(Clone, Copy, Default, Debug)]

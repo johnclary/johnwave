@@ -6,8 +6,9 @@
 
 use crate::filter::{FilterSlope, FilterType};
 use crate::lfo::SyncDivision;
-use crate::modulation::{Routes, SlotDest, SlotSource, MATRIX_SLOTS};
+use crate::modulation::{Routes, Section, SlotDest, SlotSource, MATRIX_SLOTS};
 use crate::{LfoParams, SynthParams};
+use nice_plug::prelude::{FloatParam, Param};
 
 /// Every setting A/B blends, in the same units as its knob. Voice Mode, Bend Range and
 /// Porta Legato aren't here: they always follow the knobs.
@@ -187,10 +188,179 @@ impl LfoPatch {
     }
 }
 
+/// One setting, `t` of the way from `a` to `b` (0..=1). It moves the way turning the knob
+/// would, so halfway between two cutoffs is halfway round the knob, not halfway in Hz.
+fn blend_knob(knob: &FloatParam, a: f32, b: f32, t: f32) -> f32 {
+    // The ends come out exact, and settings that match skip the slow maths.
+    if t == 0.0 || a == b {
+        return a;
+    }
+    if t == 1.0 {
+        return b;
+    }
+    knob.preview_plain(blend_amount(knob.preview_normalized(a), knob.preview_normalized(b), t))
+}
+
+/// The same for a plain 0..=1 amount.
+fn blend_amount(a: f32, b: f32, t: f32) -> f32 {
+    // Without this, rounding could leave something that's on in both at 99.99999%.
+    if a == b {
+        return a;
+    }
+    (1.0 - t) * a + t * b
+}
+
+/// For settings with nothing in between: `a` for the first half, `b` from the midpoint on.
+fn flip<T>(a: T, b: T, t: f32) -> T {
+    if t >= 0.5 { b } else { a }
+}
+
+/// How far a section's own settings are from A to B, given how switched on it is in each.
+/// If only one patch uses the section, they stay at that patch's values the whole way, so
+/// it fades in or out without its settings sweeping.
+fn section_t(amount_a: f32, amount_b: f32, m: f32) -> f32 {
+    let (a, b) = ((1.0 - m) * amount_a, m * amount_b);
+    if a + b > 0.0 { b / (a + b) } else { m }
+}
+
+/// `section_t` for every section.
+#[derive(Clone, Copy)]
+struct SectionTs {
+    osc2: f32,
+    unison: f32,
+    filter2: f32,
+    crush: f32,
+}
+
+impl SectionTs {
+    fn new(a: &Patch, b: &Patch, m: f32) -> Self {
+        Self {
+            osc2: section_t(a.osc2_amount, b.osc2_amount, m),
+            unison: section_t(amount(a.unison_on), amount(b.unison_on), m),
+            filter2: section_t(a.filter2_amount, b.filter2_amount, m),
+            crush: section_t(a.crush_amount, b.crush_amount, m),
+        }
+    }
+
+    fn get(&self, section: Section) -> f32 {
+        match section {
+            Section::Osc2 => self.osc2,
+            Section::Unison => self.unison,
+            Section::Filter2 => self.filter2,
+            Section::Crush => self.crush,
+        }
+    }
+}
+
+/// The patch `m` of the way from `a` to `b` (0 = all A, 1 = all B), and its mod routes.
+/// `p` is only used for the knobs' ranges, not their values.
+///
+/// This runs every sample, so it leaves some things as they are in A:
+/// - LFO speeds, needed once per block: see `blend_lfo`.
+/// - Porta, needed when a note starts: see `blend_porta`.
+/// - The mod slots, because two sets can't be squeezed into one. Use the routes instead.
+pub fn blend(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> (Patch, Routes) {
+    if m == 0.0 {
+        return (*a, a.routes());
+    }
+    let ts = SectionTs::new(a, b, m);
+    let SectionTs { osc2, unison, filter2, crush } = ts;
+    // The patch that each group of hard switches comes from.
+    let main = flip(a, b, m);
+    let osc2_main = flip(a, b, osc2);
+    let filter2_main = flip(a, b, filter2);
+    let patch = Patch {
+        morph: blend_knob(&p.morph, a.morph, b.morph, m),
+        skew: blend_knob(&p.skew, a.skew, b.skew, m),
+        coarse: main.coarse,
+        fine: blend_knob(&p.fine, a.fine, b.fine, m),
+        osc2_amount: blend_amount(a.osc2_amount, b.osc2_amount, m),
+        osc2_morph: blend_knob(&p.osc2_morph, a.osc2_morph, b.osc2_morph, osc2),
+        osc2_skew: blend_knob(&p.osc2_skew, a.osc2_skew, b.osc2_skew, osc2),
+        osc2_coarse: osc2_main.osc2_coarse,
+        osc2_fine: blend_knob(&p.osc2_fine, a.osc2_fine, b.osc2_fine, osc2),
+        osc2_sync: osc2_main.osc2_sync,
+        osc2_ring: blend_amount(a.osc2_ring, b.osc2_ring, osc2),
+        osc_mix: blend_knob(&p.osc_mix, a.osc_mix, b.osc_mix, osc2),
+        noise: blend_knob(&p.noise, a.noise, b.noise, m),
+        noise_color: blend_knob(&p.noise_color, a.noise_color, b.noise_color, m),
+        unison_on: main.unison_on,
+        unison_voices: main.unison_voices,
+        unison_detune: blend_knob(&p.unison_detune, a.unison_detune, b.unison_detune, unison),
+        unison_width: blend_knob(&p.unison_width, a.unison_width, b.unison_width, unison),
+        lfos: std::array::from_fn(|i| blend_lfo_except_rate(p.lfos()[i], &a.lfos[i], &b.lfos[i], m)),
+        filter_type: main.filter_type,
+        filter_slope: main.filter_slope,
+        cutoff: blend_knob(&p.cutoff, a.cutoff, b.cutoff, m),
+        resonance: blend_knob(&p.resonance, a.resonance, b.resonance, m),
+        filter_drive: blend_knob(&p.filter_drive, a.filter_drive, b.filter_drive, m),
+        filter2_amount: blend_amount(a.filter2_amount, b.filter2_amount, m),
+        filter_parallel: blend_amount(a.filter_parallel, b.filter_parallel, filter2),
+        filter2_type: filter2_main.filter2_type,
+        filter2_slope: filter2_main.filter2_slope,
+        cutoff2: blend_knob(&p.cutoff2, a.cutoff2, b.cutoff2, filter2),
+        resonance2: blend_knob(&p.resonance2, a.resonance2, b.resonance2, filter2),
+        filter2_drive: blend_knob(&p.filter2_drive, a.filter2_drive, b.filter2_drive, filter2),
+        crush_amount: blend_amount(a.crush_amount, b.crush_amount, m),
+        crush_bits: blend_knob(&p.crush_bits, a.crush_bits, b.crush_bits, crush),
+        crush_steps: blend_knob(&p.crush_steps, a.crush_steps, b.crush_steps, crush),
+        crush_mix: blend_knob(&p.crush_mix, a.crush_mix, b.crush_mix, crush),
+        mod_env_attack: blend_knob(&p.mod_env_attack, a.mod_env_attack, b.mod_env_attack, m),
+        mod_env_decay: blend_knob(&p.mod_env_decay, a.mod_env_decay, b.mod_env_decay, m),
+        mod_env_sustain: blend_knob(&p.mod_env_sustain, a.mod_env_sustain, b.mod_env_sustain, m),
+        mod_env_release: blend_knob(&p.mod_env_release, a.mod_env_release, b.mod_env_release, m),
+        attack: blend_knob(&p.attack, a.attack, b.attack, m),
+        decay: blend_knob(&p.decay, a.decay, b.decay, m),
+        sustain: blend_knob(&p.sustain, a.sustain, b.sustain, m),
+        release: blend_knob(&p.release, a.release, b.release, m),
+        gain: blend_knob(&p.gain, a.gain, b.gain, m),
+        pan: blend_knob(&p.pan, a.pan, b.pan, m),
+        porta: a.porta,
+        slots: a.slots,
+    };
+    (patch, blend_routes(a, b, m, &ts))
+}
+
+/// Both patches' mod routes at once: A's fade out as B's fade in. A route they share adds
+/// up to a plain blend of its two amounts. Routes into a section follow that section's own
+/// settings, so one left over in the patch that doesn't use the section has no effect.
+fn blend_routes(a: &Patch, b: &Patch, m: f32, ts: &SectionTs) -> Routes {
+    let t = |slot: &SlotPatch| slot.dest.dest().and_then(|dest| dest.section()).map_or(m, |section| ts.get(section));
+    let from_a = a.slots.iter().map(|s| (s.source, s.dest, s.amount * (1.0 - t(s))));
+    let from_b = b.slots.iter().map(|s| (s.source, s.dest, s.amount * t(s)));
+    crate::matrix_routes(from_a.chain(from_b))
+}
+
+/// One LFO's settings, speed included, `m` of the way from `a` to `b`. If only one of them
+/// uses the Rate knob (the other is synced to the song), the rate stays at that one's.
+pub fn blend_lfo(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32) -> LfoPatch {
+    let t = section_t(amount(!a.sync), amount(!b.sync), m);
+    LfoPatch { rate: blend_knob(&p.rate, a.rate, b.rate, t), ..blend_lfo_except_rate(p, a, b, m) }
+}
+
+/// The same, with the rate left at A's.
+fn blend_lfo_except_rate(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32) -> LfoPatch {
+    let main = flip(a, b, m);
+    LfoPatch {
+        rate: a.rate,
+        shape: blend_knob(&p.shape, a.shape, b.shape, m),
+        retrigger: main.retrigger,
+        sync: main.sync,
+        division: main.division,
+        fade: blend_knob(&p.fade, a.fade, b.fade, m),
+    }
+}
+
+/// The Porta time in ms, `m` of the way from `a` to `b`.
+pub fn blend_porta(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> f32 {
+    blend_knob(&p.porta, a.porta, b.porta, m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bench::synth;
+    use crate::modulation::{self, ModDest, ModSources, MAX_ROUTES};
     use nice_plug::prelude::*;
 
     /// A synth with every knob somewhere different, moved there the way a DAW would. With
@@ -253,5 +423,250 @@ mod tests {
         let mut synth = scattered(true);
         let (_, output) = synth.read_params([1.0; 2]);
         assert_eq!((output.gain, output.pan), (synth.params.gain.value(), synth.params.pan.value()));
+    }
+
+    /// Morph positions from end to end.
+    const POSITIONS: [f32; 7] = [0.0, 0.01, 0.3, 0.5, 0.7, 0.99, 1.0];
+
+    /// The patch with every knob where `position` puts it (0..=1), given its place in the
+    /// list and whether it moves smoothly (as opposed to a switch or a list of choices).
+    fn patch_at(position: impl Fn(usize, bool) -> f32) -> Patch {
+        let params = SynthParams::default();
+        for (i, (_, knob, _)) in params.param_map().into_iter().enumerate() {
+            let smooth = matches!(knob, ParamPtr::FloatParam(_));
+            // Safe because `params` is still here.
+            unsafe { knob._internal_set_normalized_value(position(i, smooth)) };
+        }
+        Patch::from_values(&params)
+    }
+
+    /// Two knob positions that differ for every knob, well spread out.
+    fn position_a(i: usize) -> f32 {
+        (0.31 + i as f32 * 0.618_034).fract()
+    }
+    fn position_b(i: usize) -> f32 {
+        (0.77 + i as f32 * 0.414_214).fract()
+    }
+
+    /// `patch` with every section switched on, and both LFOs using their Rate knobs.
+    fn all_on(mut patch: Patch) -> Patch {
+        (patch.osc2_amount, patch.filter2_amount, patch.crush_amount) = (1.0, 1.0, 1.0);
+        patch.unison_on = true;
+        patch.lfos.iter_mut().for_each(|lfo| lfo.sync = false);
+        patch
+    }
+
+    fn a_and_b() -> (Patch, Patch) {
+        (patch_at(|i, _| position_a(i)), patch_at(|i, _| position_b(i)))
+    }
+
+    /// `blend` with the parts it leaves out filled in, apart from the mod slots.
+    fn blend_all(a: &Patch, b: &Patch, m: f32) -> Patch {
+        let p = SynthParams::default();
+        Patch {
+            lfos: std::array::from_fn(|i| blend_lfo(p.lfos()[i], &a.lfos[i], &b.lfos[i], m)),
+            porta: blend_porta(&p, a, b, m),
+            ..blend(&p, a, b, m).0
+        }
+    }
+
+    fn slot(source: SlotSource, dest: SlotDest, amount: f32) -> SlotPatch {
+        SlotPatch { source, dest, amount }
+    }
+
+    /// `patch` with these mod slots, and the rest of them Off.
+    fn with_slots(patch: Patch, slots: &[SlotPatch]) -> Patch {
+        let mut all = [slot(SlotSource::Off, SlotDest::Off, 0.0); MATRIX_SLOTS];
+        all[..slots.len()].copy_from_slice(slots);
+        Patch { slots: all, ..patch }
+    }
+
+    #[test]
+    fn the_ends_are_exactly_a_and_b() {
+        let (a, b) = a_and_b();
+        assert_eq!(blend_all(&a, &b, 0.0), a);
+        assert_eq!(blend_all(&a, &b, 1.0), Patch { slots: a.slots, ..b });
+        let p = SynthParams::default();
+        let routes = |routes: Routes| format!("{:?}", routes.iter().map(|r| (r.source, r.dest, r.amount)).collect::<Vec<_>>());
+        assert_eq!(routes(blend(&p, &a, &b, 0.0).1), routes(a.routes()));
+        assert_eq!(routes(blend(&p, &a, &b, 1.0).1), routes(b.routes()));
+    }
+
+    #[test]
+    fn halfway_is_every_knob_turned_halfway() {
+        // Compares every setting with a patch whose knobs really were turned halfway. This
+        // would catch one blended with the wrong knob's range or another setting's value.
+        let (a, b) = a_and_b();
+        let (a, b) = (all_on(a), all_on(b));
+        let halfway = patch_at(|i, smooth| if smooth { (position_a(i) + position_b(i)) / 2.0 } else { position_b(i) });
+        let expected = Patch {
+            osc2_ring: (a.osc2_ring + b.osc2_ring) / 2.0,
+            filter_parallel: (a.filter_parallel + b.filter_parallel) / 2.0,
+            slots: a.slots,
+            ..all_on(halfway)
+        };
+        // Compared as text, piece by piece, so numbers can be a rounding error apart.
+        let (got, expected) = (format!("{:#?}", blend_all(&a, &b, 0.5)), format!("{expected:#?}"));
+        assert_eq!(got.lines().count(), expected.lines().count());
+        for (got, expected) in got.lines().zip(expected.lines()) {
+            let number = |line: &str| line.rsplit(' ').next().and_then(|n| n.trim_end_matches(',').parse::<f32>().ok());
+            match (number(got), number(expected)) {
+                (Some(x), Some(y)) => assert!((x - y).abs() <= 1e-3 * y.abs().max(0.1), "{got} should be {expected}"),
+                _ => assert_eq!(got, expected),
+            }
+        }
+    }
+
+    #[test]
+    fn matching_patches_blend_to_themselves() {
+        let (a, _) = a_and_b();
+        for m in (0..=1000).map(|i| i as f32 / 1000.0) {
+            assert_eq!(blend_all(&a, &a, m), a, "at {m}");
+        }
+    }
+
+    #[test]
+    fn cutoff_blends_by_knob_position() {
+        let p = SynthParams::default();
+        let (a, _) = a_and_b();
+        let (low, high) = (Patch { cutoff: 100.0, ..a }, Patch { cutoff: 10_000.0, ..a });
+        let halfway = blend(&p, &low, &high, 0.5).0.cutoff;
+        let position = |hz| p.cutoff.preview_normalized(hz);
+        assert!((position(halfway) - (position(100.0) + position(10_000.0)) / 2.0).abs() < 1e-5);
+        assert!(halfway < 4_000.0, "{halfway} Hz: well under the 5050 Hz in the middle");
+    }
+
+    #[test]
+    fn section_position_stays_with_the_side_that_uses_it() {
+        for m in POSITIONS {
+            assert!((section_t(1.0, 1.0, m) - m).abs() < 1e-6); // on in both
+            assert_eq!(section_t(0.0, 0.0, m), m); // off in both
+            if m < 1.0 {
+                assert_eq!(section_t(1.0, 0.0, m), 0.0); // A only
+            }
+            if m > 0.0 {
+                assert_eq!(section_t(0.0, 1.0, m), 1.0); // B only
+            }
+        }
+        // Partway through A's switch fading, A counts for less.
+        assert!((section_t(0.5, 1.0, 0.5) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_section_fades_in_with_its_own_settings() {
+        // Osc 2, Filter 2, Crush and Unison are all off in A and on in B.
+        let (a, b) = a_and_b();
+        let a = Patch { osc2_amount: 0.0, filter2_amount: 0.0, crush_amount: 0.0, unison_on: false, ..a };
+        let b = all_on(b);
+        for m in POSITIONS.into_iter().filter(|&m| m > 0.0) {
+            for (from, to, amount) in [(&a, &b, m), (&b, &a, 1.0 - m)] {
+                if from == &b && m == 1.0 {
+                    continue; // all A by then
+                }
+                let got = blend_all(from, to, m);
+                let expected = Patch {
+                    osc2_morph: b.osc2_morph,
+                    osc2_skew: b.osc2_skew,
+                    osc2_coarse: b.osc2_coarse,
+                    osc2_fine: b.osc2_fine,
+                    osc2_sync: b.osc2_sync,
+                    osc2_ring: b.osc2_ring,
+                    osc_mix: b.osc_mix,
+                    unison_detune: b.unison_detune,
+                    unison_width: b.unison_width,
+                    filter_parallel: b.filter_parallel,
+                    filter2_type: b.filter2_type,
+                    filter2_slope: b.filter2_slope,
+                    cutoff2: b.cutoff2,
+                    resonance2: b.resonance2,
+                    filter2_drive: b.filter2_drive,
+                    crush_bits: b.crush_bits,
+                    crush_steps: b.crush_steps,
+                    crush_mix: b.crush_mix,
+                    ..got
+                };
+                assert_eq!(got, expected, "at {m}");
+                assert_eq!([got.osc2_amount, got.filter2_amount, got.crush_amount], [amount; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn whole_steps_flip_at_the_midpoint() {
+        let p = SynthParams::default();
+        let (a, _) = a_and_b();
+        let a = Patch { coarse: -12, unison_on: false, unison_voices: 5, ..a };
+        let b = Patch { coarse: 7, unison_on: true, unison_voices: 3, ..a };
+        for m in POSITIONS {
+            let (got, _) = blend(&p, &a, &b, m);
+            let expected = if m < 0.5 { (-12, 1) } else { (7, 3) };
+            assert_eq!((got.coarse, got.unison_copies()), expected, "at {m}");
+        }
+    }
+
+    #[test]
+    fn a_synced_lfo_doesnt_drag_the_rate() {
+        let p = SynthParams::default();
+        let (a, b) = a_and_b();
+        let synced = LfoPatch { sync: true, rate: 0.05, ..a.lfos[0] };
+        let free = LfoPatch { sync: false, rate: 8.0, ..b.lfos[0] };
+        for m in POSITIONS {
+            let got = blend_lfo(&p.lfo, &synced, &free, m);
+            assert_eq!(got.sync, m < 0.5);
+            if m > 0.0 {
+                assert_eq!(got.rate, 8.0, "at {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_route_blends_its_amount() {
+        let p = SynthParams::default();
+        let (a, b) = a_and_b();
+        let (a, b) = (all_on(a), all_on(b));
+        let sources = ModSources { velocity: 1.0, ..Default::default() };
+        for dest in [SlotDest::Pitch, SlotDest::Cutoff2] {
+            let a = with_slots(a, &[slot(SlotSource::Velocity, dest, 0.5)]);
+            let same = with_slots(b, &[slot(SlotSource::Velocity, dest, 0.5)]);
+            let flipped = with_slots(b, &[slot(SlotSource::Velocity, dest, -0.5)]);
+            let push = |b: &Patch, m: f32| {
+                let offsets = modulation::apply(&blend(&p, &a, b, m).1, &sources);
+                offsets.pitch_st + offsets.cutoff2_oct
+            };
+            let full = push(&same, 0.0);
+            assert!(full > 0.0);
+            for m in POSITIONS {
+                assert!((push(&same, m) - full).abs() < 1e-4, "at {m}");
+                assert!((push(&flipped, m) - full * (1.0 - 2.0 * m)).abs() < 1e-4, "at {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_leftover_route_into_an_unused_section_does_nothing() {
+        // Filter 2 is off in A, but A still has a Cutoff 2 route.
+        let p = SynthParams::default();
+        let (a, b) = a_and_b();
+        let a = with_slots(
+            Patch { filter2_amount: 0.0, ..a },
+            &[slot(SlotSource::Lfo, SlotDest::Cutoff2, 1.0), slot(SlotSource::Lfo, SlotDest::Cutoff, 1.0)],
+        );
+        let b = with_slots(Patch { filter2_amount: 1.0, ..b }, &[]);
+        for m in [0.01, 0.3, 0.7, 0.99] {
+            let (_, routes) = blend(&p, &a, &b, m);
+            let dests: Vec<_> = routes.iter().map(|r| r.dest).collect();
+            assert_eq!(dests, [ModDest::Cutoff], "at {m}");
+        }
+    }
+
+    #[test]
+    fn two_full_matrices_fit() {
+        let p = SynthParams::default();
+        let (a, b) = a_and_b();
+        let a = with_slots(a, &[slot(SlotSource::Lfo, SlotDest::Cutoff, 0.5); MATRIX_SLOTS]);
+        let b = with_slots(b, &[slot(SlotSource::Velocity, SlotDest::Pitch, 0.5); MATRIX_SLOTS]);
+        let (_, routes) = blend(&p, &a, &b, 0.5);
+        assert_eq!(routes.iter().count(), MAX_ROUTES);
+        assert_eq!(routes.iter().filter(|r| r.dest == ModDest::Pitch).count(), MATRIX_SLOTS);
     }
 }
