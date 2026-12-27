@@ -250,6 +250,68 @@ pub fn toggle_button(ui: &mut egui::Ui, label: &str, param: &BoolParam, setter: 
     }
 }
 
+/// A button that does something once, like SWAP, rather than switching on and off. It
+/// looks like an unselected chip. Hovering shows `name` and `hint` in the readout box.
+/// Returns whether it was clicked.
+pub fn action_button(ui: &mut egui::Ui, label: &str, name: &str, hint: &str) -> bool {
+    ui.add_enabled_ui(!in_mod_mode(ui), |ui| {
+        let response = ui.selectable_label(false, label);
+        chip_outline(ui, &response, None);
+        crate::readout::report_text(ui, name, hint.to_string(), &response);
+        response.clicked()
+    })
+    .inner
+}
+
+/// How tall a slider is, for the mouse, and its handle's radius.
+const SLIDER_HEIGHT: f32 = 20.0;
+const SLIDER_HANDLE: f32 = 5.5;
+/// How thick its line is.
+const SLIDER_LINE: f32 = 3.0;
+/// The glow under the filled part, like a knob's: (extra thickness, strength 0..1).
+const SLIDER_GLOW: [(f32, f32); 2] = [(6.0, 0.10), (3.0, 0.25)];
+
+/// A sideways slider, `width` points long, for where a knob is too tall. The mouse works
+/// as it does on a knob (Shift for fine control, double-click to reset, scroll to nudge),
+/// except that you drag it sideways and the handle stays under the mouse.
+pub fn slider<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, width: f32) {
+    ui.add_enabled_ui(!in_mod_mode(ui), |ui| {
+        let size = egui::vec2(width, SLIDER_HEIGHT);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let mut response = response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        // The handle's middle goes from one end of this line to the other.
+        let line = rect.shrink2(egui::vec2(SLIDER_HANDLE, 0.0));
+        if ui.is_enabled() {
+            let moved = response.drag_delta().x;
+            crate::knob::value_input(ui, &mut response, param, setter, moved, line.width());
+        }
+
+        let color = if !ui.is_enabled() {
+            accent().gamma_multiply(ARC_OFF)
+        } else if response.hovered() || response.dragged() {
+            accent()
+        } else {
+            accent().gamma_multiply(ARC_RESTING)
+        };
+        let painter = ui.painter();
+        let y = line.center().y;
+        let handle = egui::pos2(line.left() + line.width() * param.modulated_normalized_value(), y);
+        painter.hline(line.x_range(), y, egui::Stroke::new(SLIDER_LINE, KNOB_TRACK));
+        if handle.x > line.left() {
+            let filled = line.left()..=handle.x;
+            for (extra, strength) in SLIDER_GLOW {
+                painter.hline(filled.clone(), y, egui::Stroke::new(SLIDER_LINE + extra, color.gamma_multiply(strength)));
+            }
+            painter.hline(filled, y, egui::Stroke::new(SLIDER_LINE, color));
+        }
+        // Black first, so the line doesn't show through a dimmed handle.
+        painter.circle_filled(handle, SLIDER_HANDLE, BACKGROUND);
+        painter.circle_filled(handle, SLIDER_HANDLE, color);
+
+        crate::readout::report(ui, param, &response);
+    });
+}
+
 /// A faint outline around an unselected chip, so it reads as a button and not a floating
 /// label. egui only draws a selectable's frame while it's hovered or selected, so this
 /// paints one on top. `color: None` uses the gray of the `switch` frame.

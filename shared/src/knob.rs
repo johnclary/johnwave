@@ -226,62 +226,6 @@ impl<'a, P: Param> Knob<'a, P> {
         self
     }
 
-    /// Set the parameter from a 0..1 position. The DAW is told about it, so it can record
-    /// automation. This must happen between a begin and end call.
-    fn set_normalized(&self, normalized: f32) {
-        let value = self.param.preview_plain(normalized.clamp(0.0, 1.0));
-        if value != self.param.modulated_plain_value() {
-            self.setter.set_parameter(self.param, value);
-        }
-    }
-
-    /// The usual mouse handling: drag, scroll and double-click change the value.
-    fn value_input(&self, ui: &egui::Ui, response: &mut egui::Response) {
-        // While dragging, we keep our own copy of the position (0..1) in egui's memory
-        // instead of re-reading the parameter each frame. The parameter may round the value
-        // (e.g. to whole semitones), and re-reading it would make slow drags get stuck.
-        let drag_id = response.id.with("drag_value");
-        if response.drag_started() {
-            self.setter.begin_set_parameter(self.param);
-            let start = self.param.unmodulated_normalized_value();
-            ui.data_mut(|d| d.insert_temp(drag_id, start));
-        }
-        if response.dragged() {
-            let fine = ui.input(|i| i.modifiers.shift);
-            let range = if fine { DRAG_RANGE * FINE_FACTOR } else { DRAG_RANGE };
-            // Screen y grows downwards, so dragging up (negative y) should increase the value.
-            let delta = -response.drag_delta().y / range;
-            let current = ui
-                .data(|d| d.get_temp::<f32>(drag_id))
-                .unwrap_or_else(|| self.param.unmodulated_normalized_value());
-            let next = (current + delta).clamp(0.0, 1.0);
-            ui.data_mut(|d| d.insert_temp(drag_id, next));
-            self.set_normalized(next);
-            response.mark_changed();
-        }
-        if response.drag_stopped() {
-            self.setter.end_set_parameter(self.param);
-        }
-
-        if response.double_clicked() {
-            self.setter.begin_set_parameter(self.param);
-            self.set_normalized(self.param.default_normalized_value());
-            self.setter.end_set_parameter(self.param);
-            response.mark_changed();
-        }
-
-        if response.hovered() && !response.dragged() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
-                self.setter.begin_set_parameter(self.param);
-                let now = self.param.unmodulated_normalized_value();
-                self.set_normalized(now + scroll / (DRAG_RANGE * 2.0));
-                self.setter.end_set_parameter(self.param);
-                response.mark_changed();
-            }
-        }
-    }
-
     /// Mod mode: drag sets the armed source's route amount to this knob, adding the route
     /// on the first move if there isn't one. Two clicks on the name remove it.
     /// `source` is the armed source's index (see `armed`).
@@ -373,6 +317,69 @@ impl<'a, P: Param> Knob<'a, P> {
     }
 }
 
+/// The mouse handling for a control that turns a parameter: drag, scroll and double-click
+/// change the value. `moved` is how far this frame's drag went towards higher values, in
+/// points, and dragging `range` points covers the whole range. The slider uses it too.
+pub(crate) fn value_input<P: Param>(
+    ui: &egui::Ui,
+    response: &mut egui::Response,
+    param: &P,
+    setter: &ParamSetter,
+    moved: f32,
+    range: f32,
+) {
+    // Set the parameter from a 0..1 position. The DAW is told about it, so it can record
+    // automation. This must happen between a begin and end call.
+    let set_normalized = |normalized: f32| {
+        let value = param.preview_plain(normalized.clamp(0.0, 1.0));
+        if value != param.modulated_plain_value() {
+            setter.set_parameter(param, value);
+        }
+    };
+
+    // While dragging, we keep our own copy of the position (0..1) in egui's memory
+    // instead of re-reading the parameter each frame. The parameter may round the value
+    // (e.g. to whole semitones), and re-reading it would make slow drags get stuck.
+    let drag_id = response.id.with("drag_value");
+    if response.drag_started() {
+        setter.begin_set_parameter(param);
+        let start = param.unmodulated_normalized_value();
+        ui.data_mut(|d| d.insert_temp(drag_id, start));
+    }
+    if response.dragged() {
+        let fine = ui.input(|i| i.modifiers.shift);
+        let range = if fine { range * FINE_FACTOR } else { range };
+        let current = ui
+            .data(|d| d.get_temp::<f32>(drag_id))
+            .unwrap_or_else(|| param.unmodulated_normalized_value());
+        let next = (current + moved / range).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(drag_id, next));
+        set_normalized(next);
+        response.mark_changed();
+    }
+    if response.drag_stopped() {
+        setter.end_set_parameter(param);
+    }
+
+    if response.double_clicked() {
+        setter.begin_set_parameter(param);
+        set_normalized(param.default_normalized_value());
+        setter.end_set_parameter(param);
+        response.mark_changed();
+    }
+
+    if response.hovered() && !response.dragged() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll != 0.0 {
+            setter.begin_set_parameter(param);
+            let now = param.unmodulated_normalized_value();
+            set_normalized(now + scroll / (DRAG_RANGE * 2.0));
+            setter.end_set_parameter(param);
+            response.mark_changed();
+        }
+    }
+}
+
 /// What a knob's name shows. Only mod mode's remove button changes it.
 #[derive(Clone, Copy, PartialEq)]
 enum LabelMode {
@@ -420,7 +427,9 @@ impl<P: Param> egui::Widget for Knob<'_, P> {
 
         let label_mode = match (armed, &self.mod_target) {
             (None, _) if !inert => {
-                self.value_input(ui, &mut response);
+                // Screen y grows downwards, so dragging up (negative y) should increase the value.
+                let moved = -response.drag_delta().y;
+                value_input(ui, &mut response, self.param, self.setter, moved, DRAG_RANGE);
                 LabelMode::Name
             }
             (Some(source), Some(target)) => self.paint_route(ui, &mut response, source, target.as_ref()),

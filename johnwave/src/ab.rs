@@ -117,20 +117,33 @@ pub struct SlotPatch {
     pub amount: f32,
 }
 
+/// The patch as it sounds now: the knobs, blended with B if Morph is up. For the window.
+pub fn blended(p: &SynthParams) -> Patch {
+    let a = Patch::from_values(p);
+    match stored_b(p) {
+        Some(b) => blend(p, &a, &b, p.ab_morph.value(), &mut BlendMemo::default()).0,
+        None => a,
+    }
+}
+
+/// A copy of B, or `None` while it's empty. For the window: the audio thread has its own
+/// way that never waits (see `Johnwave::update_patch_b`).
+pub fn stored_b(p: &SynthParams) -> Option<Patch> {
+    *p.patch_b.read().expect(LOCK)
+}
+
 /// Store B: copy the knobs, as they stand, into B.
-#[allow(dead_code)] // The window's buttons come next.
 pub fn store_b(p: &SynthParams) {
     set_b(p, Patch::from_values(p));
 }
 
 /// Swap A and B, so B can be edited with the knobs. Does nothing while B is empty. Morph
 /// stays where it is.
-#[allow(dead_code)]
 pub fn swap(p: &SynthParams, setter: &ParamSetter) {
     // Read both before changing anything: the DAW may take a moment to pass the new knob
     // values back, so the knobs can't be trusted once we've started turning them.
     let a = Patch::from_values(p);
-    let Some(b) = *p.patch_b.read().expect(LOCK) else {
+    let Some(b) = stored_b(p) else {
         return;
     };
     b.turn_knobs(p, setter);

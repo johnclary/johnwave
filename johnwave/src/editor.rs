@@ -5,6 +5,7 @@
 //! no widget tree to keep in sync. The window only reads and sets parameters. No sound
 //! logic lives here.
 
+use crate::ab::{self, Patch};
 use crate::filter::{CurveSettings, FilterSlope, FilterType};
 use crate::knob::Knob;
 use crate::modulation::{mod_offset, mod_span, LiveSources, ModDest, ModSlotParams, ModSource, Routes, SlotDest, SlotSource};
@@ -175,10 +176,12 @@ impl JohnwaveEditor {
                 .map(|slot| (slot.source.value(), slot.dest.value(), slot.amount.value())),
         );
 
-        // Header: the title, Poly/Mono and Legato on the left, the readout box at the
-        // right edge.
+        // Header: the title, Poly/Mono and Legato on the left, Morph over the middle
+        // column, and the readout box over the right side.
         let mut readout_rect = egui::Rect::NOTHING;
-        ui.horizontal(|ui| {
+        // As tall as the readout from the start, so everything is centred on one line.
+        let header = egui::vec2(ui.available_width(), READOUT_HEIGHT);
+        ui.allocate_ui_with_layout(header, egui::Layout::left_to_right(egui::Align::Center), |ui| {
             glow_title(ui, "johnwave");
             ui.add_space(12.0);
             switch(
@@ -197,6 +200,12 @@ impl JohnwaveEditor {
                     .allocate_exact_size(egui::vec2(READOUT_WIDTH, READOUT_HEIGHT), egui::Sense::hover())
                     .0;
             });
+            let middle = egui::Rect::from_min_size(
+                readout_rect.left_top() - egui::vec2(COLUMN_GAP + MIDDLE_COLUMN_WIDTH, 0.0),
+                egui::vec2(MIDDLE_COLUMN_WIDTH, READOUT_HEIGHT),
+            );
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            morph_controls(&mut ui.new_child(egui::UiBuilder::new().max_rect(middle).layout(layout)), p, setter);
         });
 
         // Which chip is armed. The chips are in the middle column, so the left column's
@@ -660,9 +669,40 @@ const MOD_CHIPS: [(SlotSource, &str); 5] = [
     (SlotSource::Random, "RAND"),
 ];
 
-/// The readout box is a flat strip in the header, over the middle column and the right
-/// side together, so long mod mode text fits.
-const READOUT_WIDTH: f32 = MIDDLE_COLUMN_WIDTH + COLUMN_GAP + RIGHT_WIDTH;
+/// The header's `A ──●── B  STORE B  SWAP`, laid out from the right so the slider gets
+/// whatever room is left. Morph and SWAP grey out while B is empty.
+fn morph_controls(ui: &mut egui::Ui, p: &SynthParams, setter: &ParamSetter) {
+    let b = ab::stored_b(p);
+    ui.add_enabled_ui(b.is_some(), |ui| {
+        if action_button(ui, "SWAP", "Swap", "Swap the knobs and B") {
+            ab::swap(p, setter);
+        }
+    });
+    // Storing over a B can't be undone, so the readout says when there's one to lose.
+    let hint = match b {
+        None => "Copy the knobs to B",
+        Some(b) if b == Patch::from_values(p) => "B matches the knobs",
+        Some(_) => "Replace B",
+    };
+    if action_button(ui, "STORE B", "Store B", hint) {
+        ab::store_b(p);
+        // Morph and SWAP were drawn before this and may need to light up.
+        ui.ctx().request_repaint();
+    }
+    ui.add_enabled_ui(b.is_some(), |ui| {
+        let end = |ui: &mut egui::Ui, text: &str| {
+            ui.label(egui::RichText::new(text).size(PANEL_TITLE_SIZE - 1.0).color(MUTED_TEXT)).rect.width()
+        };
+        let label_width = end(ui, "B");
+        let width = ui.available_width() - label_width - 2.0 * ui.spacing().item_spacing.x;
+        slider(ui, &p.ab_morph, setter, width);
+        end(ui, "A");
+    });
+}
+
+/// The readout box is a flat strip in the header, over the right side. The longest mod
+/// mode text just fits: "VELOCITY > NOISE COLOR" with "Click again to remove".
+const READOUT_WIDTH: f32 = RIGHT_WIDTH;
 const READOUT_HEIGHT: f32 = 30.0;
 
 /// What the oscillators are playing right now, in a wide "screen" under the readout. It
@@ -851,27 +891,26 @@ fn freq_view(
     }
 
     if p.screen_filter.load(Ordering::Relaxed) {
-        // Both filters together while Filter 2 is on.
+        // Both filters together while Filter 2 is on, and partway to B's while Morph is up.
+        let patch = ab::blended(p);
         let (cutoff, resonance, cutoff2, resonance2) = match wave {
             Some(w) => (w.cutoff_hz, w.resonance, w.cutoff2_hz, w.resonance2),
-            None => (p.cutoff.value(), p.resonance.value(), p.cutoff2.value(), p.resonance2.value()),
+            None => (patch.cutoff, patch.resonance, patch.cutoff2, patch.resonance2),
         };
         let filter1 = CurveSettings {
-            kind: p.filter_type.value(),
-            slope: p.filter_slope.value(),
+            kind: patch.filter_type,
+            slope: patch.filter_slope,
             cutoff_hz: cutoff,
             resonance,
         };
-        let filter2 = p.filter2_on.value().then(|| {
-            let settings = CurveSettings {
-                kind: p.filter2_type.value(),
-                slope: p.filter2_slope.value(),
-                cutoff_hz: cutoff2,
-                resonance: resonance2,
-            };
-            (settings, p.filter_parallel.value())
-        });
-        let gain = |hz| crate::filter::combined_response(filter1, filter2, hz, sample_rate);
+        let filter2 = CurveSettings {
+            kind: patch.filter2_type,
+            slope: patch.filter2_slope,
+            cutoff_hz: cutoff2,
+            resonance: resonance2,
+        };
+        let (amount, parallel) = (patch.filter2_amount, patch.filter_parallel);
+        let gain = |hz| crate::filter::blended_response(filter1, filter2, amount, parallel, hz, sample_rate);
         crate::freq_view::filter_curve(painter, rect, gain, accent());
     }
 }

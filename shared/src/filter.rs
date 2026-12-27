@@ -307,19 +307,34 @@ pub fn combined_response(
     freq: f32,
     sample_rate: f32,
 ) -> f32 {
-    let h1 = complex_response(filter1, freq, sample_rate);
-    let h = match filter2 {
-        None => h1,
+    match filter2 {
+        None => magnitude(complex_response(filter1, freq, sample_rate)),
         Some((settings, parallel)) => {
-            let h2 = complex_response(settings, freq, sample_rate);
-            if parallel {
-                ((h1.0 + h2.0) / 2.0, (h1.1 + h2.1) / 2.0)
-            } else {
-                mul(h1, h2)
-            }
+            let parallel = if parallel { 1.0 } else { 0.0 };
+            blended_response(filter1, settings, 1.0, parallel, freq, sample_rate)
         }
-    };
-    magnitude(h)
+    }
+}
+
+/// `combined_response` with Filter 2 only partly in: `amount` is how switched on it is
+/// (0 to 1), and `parallel` how far it is from serial (0) to parallel (1). The synth's A/B
+/// morph can stop anywhere between. It's mixed the same way as johnwave's voices do it.
+pub fn blended_response(
+    filter1: CurveSettings,
+    filter2: CurveSettings,
+    amount: f32,
+    parallel: f32,
+    freq: f32,
+    sample_rate: f32,
+) -> f32 {
+    let mix = |a: Complex, b: Complex, t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    let h1 = complex_response(filter1, freq, sample_rate);
+    // What goes into Filter 2: Filter 1's output, or the sound as it came (1, unchanged).
+    let input2 = mix(h1, (1.0, 0.0), parallel);
+    let out2 = mul(complex_response(filter2, freq, sample_rate), input2);
+    // What comes out: Filter 2 on its own, or both 50/50.
+    let both = mix(out2, mix(h1, out2, 0.5), parallel);
+    magnitude(mix(h1, both, amount))
 }
 
 /// A complex number as (real, imaginary). It holds both how loud a frequency comes out
@@ -449,6 +464,35 @@ mod tests {
                 let worked_out = combined_response(f1, Some((f2, parallel)), freq, SR);
                 let close = (peak - worked_out).abs() < 0.02 * worked_out.max(0.05);
                 assert!(close, "parallel {parallel} at {freq} Hz: {peak} vs {worked_out}");
+            }
+        }
+    }
+
+    #[test]
+    fn blended_response_matches_part_way_filters() {
+        // The same pair, mixed the way `Voice::next` in johnwave does.
+        let f1 = CurveSettings { kind: FilterType::LowPass, slope: FilterSlope::Db12, cutoff_hz: 1_000.0, resonance: 0.3 };
+        let f2 = CurveSettings { kind: FilterType::HighPass, slope: FilterSlope::Db24, cutoff_hz: 1_000.0, resonance: 0.0 };
+        for (amount, parallel) in [(0.0, 0.5), (0.3, 0.0), (0.3, 1.0), (0.5, 0.4), (1.0, 0.7)] {
+            for freq in [200.0, 1_000.0, 4_000.0] {
+                let (mut a, mut b) = (Filter::default(), Filter::default());
+                let n = SR as usize;
+                let mut power = 0.0;
+                for i in 0..n {
+                    let x = (i as f32 * freq / SR * TAU).sin();
+                    let y1 = a.process(x, f1.kind, f1.slope, f1.cutoff_hz, f1.resonance, 0.0, SR);
+                    let input2 = y1 + (x - y1) * parallel;
+                    let y2 = b.process(input2, f2.kind, f2.slope, f2.cutoff_hz, f2.resonance, 0.0, SR);
+                    let routed = y2 + ((y1 + y2) * 0.5 - y2) * parallel;
+                    if i >= n / 2 {
+                        power += (y1 + (routed - y1) * amount).powi(2) as f64;
+                    }
+                }
+                // From the average power, since the samples can miss a sine's exact peak.
+                let measured = (2.0 * power / (n / 2) as f64).sqrt() as f32;
+                let worked_out = blended_response(f1, f2, amount, parallel, freq, SR);
+                let close = (measured - worked_out).abs() < 0.02 * worked_out.max(0.05);
+                assert!(close, "{amount} on, {parallel} parallel at {freq} Hz: {measured} vs {worked_out}");
             }
         }
     }
