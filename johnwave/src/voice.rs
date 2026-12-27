@@ -16,9 +16,10 @@ use crate::modulation::{self, ModSources, Routes};
 use crate::noise::Noise;
 use crate::osc::{self, MorphOsc, Ring};
 use crate::screen::ScreenWave;
-use crate::unison::{self, MAX_VOICES as MAX_COPIES};
+use crate::unison::{self, DetuneMemo, MAX_VOICES as MAX_COPIES};
 use nice_plug::prelude::{Smoother, SmoothingStyle};
 use nice_plug::util;
+use shared::memo::{octaves, Memo};
 use std::f32::consts::FRAC_PI_2;
 
 pub const NUM_VOICES: usize = 8;
@@ -187,6 +188,12 @@ pub struct Voice {
     /// share them.
     filter_memo: FilterMemo,
     filter2_memo: FilterMemo,
+    /// The same for the pitch shift, osc 2's tuning, the two gains of the osc mix, and
+    /// the unison copies' detuning.
+    pitch_memo: Memo,
+    ratio2_memo: Memo,
+    mix_memo: Memo<(f32, f32)>,
+    detune_memo: DetuneMemo,
     crusher: [Crusher; 2],
     amp_env: Adsr,
     mod_env: Adsr,
@@ -227,6 +234,10 @@ impl Default for Voice {
             filter2: Default::default(),
             filter_memo: FilterMemo::default(),
             filter2_memo: FilterMemo::default(),
+            pitch_memo: Memo::default(),
+            ratio2_memo: Memo::default(),
+            mix_memo: Memo::default(),
+            detune_memo: DetuneMemo::default(),
             crusher: Default::default(),
             amp_env: Adsr::default(),
             mod_env: Adsr::default(),
@@ -418,7 +429,8 @@ impl Voice {
         // turn into a frequency multiplier: +12 st or +1 oct doubles, −1 oct halves.
         // The oscillator clamps morph to 0..=1 and the filter clamps resonance.
         // Fine routes are in cents: 100 cents make a semitone.
-        let freq = self.freq * ((p.pitch_st + off.pitch_st + off.fine_ct / 100.0) / 12.0).exp2();
+        let shift_oct = (p.pitch_st + off.pitch_st + off.fine_ct / 100.0) / 12.0;
+        let freq = self.freq * self.pitch_memo.get(shift_oct, f32::exp2);
         let morph = (p.morph + off.morph).clamp(0.0, 1.0);
         let skew = (p.skew + off.skew).clamp(osc::MIN_SKEW, osc::MAX_SKEW);
 
@@ -427,14 +439,18 @@ impl Voice {
         let osc2_on = p.osc2_amount > 0.0;
         let skew2 = (p.osc2_skew + off.osc2_skew).clamp(osc::MIN_SKEW, osc::MAX_SKEW);
         let (ratio2, morph2, gain1, gain2) = if osc2_on {
-            let ratio2 = ((p.osc2_pitch_st + off.osc2_pitch_st + off.osc2_fine_ct / 100.0) / 12.0).exp2();
+            let tuning_oct = (p.osc2_pitch_st + off.osc2_pitch_st + off.osc2_fine_ct / 100.0) / 12.0;
+            let ratio2 = self.ratio2_memo.get(tuning_oct, f32::exp2);
             let morph2 = (p.osc2_morph + off.osc2_morph).clamp(0.0, 1.0);
             // Equal-power crossfade: detuned oscillators add like noise (by power), so a
             // plain 50/50 blend would dip about 3 dB in the middle. Fading the switch
             // off slides the mix back to pure osc 1.
             let mix = (p.osc_mix + off.osc_mix).clamp(0.0, 1.0) * p.osc2_amount;
             let angle = mix * FRAC_PI_2;
-            (ratio2, morph2, angle.cos(), angle.sin())
+            // Both at once: worked out separately, they can round very slightly
+            // differently.
+            let (gain1, gain2) = self.mix_memo.get(angle, |a| (a.cos(), a.sin()));
+            (ratio2, morph2, gain1, gain2)
         } else {
             (1.0, 0.0, 1.0, 0.0)
         };
@@ -443,13 +459,14 @@ impl Voice {
         // `unison.rs`), added up into left and right. One copy is just the plain sound.
         let copies = p.unison_voices.clamp(1, MAX_COPIES);
         let detune_ct = (p.unison_detune_ct + off.unison_detune_ct).clamp(0.0, unison::MAX_DETUNE_CT);
+        let detune = self.detune_memo.get(copies, detune_ct);
         let ring_coefficient = Ring::coefficient(sample_rate);
         let mut sides = [0.0_f32; 2];
         for i in 0..copies {
             let copy_freq = if copies == 1 {
                 freq
             } else {
-                freq * (detune_ct * unison::position(i, copies) / 1200.0).exp2()
+                freq * detune[i]
             };
             if i == 0 {
                 self.osc1_freq = copy_freq;
@@ -495,17 +512,17 @@ impl Voice {
         // switch off the crusher is skipped entirely, routes and all.
         let crush = (p.crush_amount > 0.0).then(|| {
             let bits = (p.crush_bits + off.crush_bits).clamp(crush::MIN_BITS, crush::MAX_BITS);
-            let steps = (p.crush_steps * off.crush_steps_oct.exp2())
+            let steps = (p.crush_steps * octaves(off.crush_steps_oct))
                 .clamp(crush::MIN_STEPS, crush::MAX_STEPS);
             let mix = (p.crush_mix + off.crush_mix).clamp(0.0, 1.0) * p.crush_amount;
             (bits, crush::hold_length(steps, freq, sample_rate), mix)
         });
-        let cutoff = p.cutoff_hz * off.cutoff_oct.exp2();
+        let cutoff = p.cutoff_hz * octaves(off.cutoff_oct);
         let resonance = p.resonance + off.resonance;
         let drive = p.filter_drive + off.drive;
         // With the Filter 2 switch fully off it isn't run at all.
         let filter2_on = p.filter2_amount > 0.0;
-        let cutoff2 = p.cutoff2_hz * off.cutoff2_oct.exp2();
+        let cutoff2 = p.cutoff2_hz * octaves(off.cutoff2_oct);
         let resonance2 = p.resonance2 + off.resonance2;
         let drive2 = p.filter2_drive + off.drive2;
 

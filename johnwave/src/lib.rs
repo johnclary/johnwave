@@ -27,6 +27,7 @@ use shared::modulation::Dest;
 use nice_plug::plugin::ParamValue;
 use notes::NoteStack;
 use screen::{OutputCapture, SharedScreen};
+use unison::PanMemo;
 use voice::{LfoSettings, Porta, VoiceParams, VoicePool};
 use editor::JohnwaveEditor;
 use nice_plug_egui::{EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
@@ -59,6 +60,8 @@ pub struct Johnwave {
     /// The PAR switch as a 0..1 fade (1 = parallel), so it doesn't click
     /// either.
     routing_fade: SwitchFade,
+    /// Remembers where each unison copy is panned, until Width or the count changes.
+    unison_pan: PanMemo,
     /// The plugin window's size and whether it's open.
     editor_state: Arc<EguiEditorState>,
     /// What the window's screen shows: the newest voice's oscillators, or nothing when
@@ -816,6 +819,7 @@ impl Default for Johnwave {
             ring_fade: SwitchFade::default(),
             filter2_fade: SwitchFade::default(),
             routing_fade: SwitchFade::default(),
+            unison_pan: PanMemo::default(),
             editor_state: editor::default_state(),
             display: Arc::new(SharedScreen::default()),
             capture: Arc::new(OutputCapture::default()),
@@ -968,7 +972,7 @@ impl Johnwave {
             noise_color: self.params.noise_color.smoothed.next(),
             unison_voices,
             unison_detune_ct: self.params.unison_detune.smoothed.next(),
-            unison_pan: unison::pans(unison_voices, self.params.unison_width.smoothed.next()),
+            unison_pan: self.unison_pan.get(unison_voices, self.params.unison_width.smoothed.next()),
             lfos,
             pitch_st: pitch_offset_st(
                 self.bend.next(),

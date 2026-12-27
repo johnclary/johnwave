@@ -13,6 +13,8 @@
 //! the result is scaled back up to the same loudness (see `makeup`), and Color changes
 //! only the tone.
 
+use shared::memo::Memo;
+
 /// Where the Color knob splits the noise into lows and highs.
 const PIVOT_HZ: f32 = 1_000.0;
 
@@ -22,11 +24,13 @@ pub struct Noise {
     rng: u32,
     /// The low half: the noise through a gentle low-pass (one pole) at `PIVOT_HZ`.
     low: f32,
+    /// Remembers the low-pass's step size, which only depends on the sample rate.
+    step: Memo,
 }
 
 impl Default for Noise {
     fn default() -> Self {
-        Self { rng: 0x9E37_79B9, low: 0.0 }
+        Self { rng: 0x9E37_79B9, low: 0.0, step: Memo::default() }
     }
 }
 
@@ -55,7 +59,7 @@ impl Noise {
 
         // Split into lows and highs: `low` follows the noise slowly, and whatever it
         // misses is the highs. Added back together they're the white noise again.
-        let a = coefficient(sample_rate);
+        let a = self.step.get(sample_rate, coefficient);
         self.low += a * (white - self.low);
         let high = white - self.low;
 

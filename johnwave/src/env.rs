@@ -8,6 +8,8 @@
 //!
 //! "Time" for decay and release means roughly how long it takes to get 99% of the way.
 
+use shared::memo::octaves;
+
 /// Shortest allowed stage time. Anything quicker would click.
 const MIN_TIME_S: f32 = 0.001;
 /// How many time constants make up a "stage time": e^-4.6 ≈ 1%.
@@ -34,7 +36,7 @@ impl AdsrSettings {
     /// octaves (+1 doubles the time, −1 halves it) and stay within 1 ms and the knob's
     /// top end. Sustain moves in level units and stays within 0..1.
     pub fn modulated(self, attack_oct: f32, decay_oct: f32, sustain: f32, release_oct: f32) -> Self {
-        let time = |s: f32, oct: f32, max: f32| (s * oct.exp2()).clamp(MIN_TIME_S, max);
+        let time = |s: f32, oct: f32, max: f32| (s * octaves(oct)).clamp(MIN_TIME_S, max);
         Self {
             attack_s: time(self.attack_s, attack_oct, MAX_ATTACK_S),
             decay_s: time(self.decay_s, decay_oct, MAX_DECAY_S),

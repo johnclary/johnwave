@@ -59,6 +59,23 @@ fn setups() -> Vec<(&'static str, Vec<Knob>)> {
         ],
     ]
     .concat();
+    // Everything, with a moving source on each kind of setting that needs slow maths.
+    let mut routed = everything.clone();
+    let routes = [
+        ("mod_src_3", "mod_dst_3", "mod_amt_3", SlotSource::Lfo, SlotDest::Detune),
+        ("mod_src_4", "mod_dst_4", "mod_amt_4", SlotSource::ModEnv, SlotDest::AmpDecay),
+        ("mod_src_5", "mod_dst_5", "mod_amt_5", SlotSource::Velocity, SlotDest::AmpRelease),
+        ("mod_src_6", "mod_dst_6", "mod_amt_6", SlotSource::Lfo, SlotDest::CrushSteps),
+        ("mod_src_7", "mod_dst_7", "mod_amt_7", SlotSource::Random, SlotDest::OscMix),
+        ("mod_src_8", "mod_dst_8", "mod_amt_8", SlotSource::ModEnv, SlotDest::Pitch2),
+        ("mod_src_9", "mod_dst_9", "mod_amt_9", SlotSource::Lfo, SlotDest::Cutoff2),
+        ("mod_src_10", "mod_dst_10", "mod_amt_10", SlotSource::ModEnv, SlotDest::Drive),
+    ];
+    for (source_id, dest_id, amount_id, source, dest) in routes {
+        routed.push((source_id, source.to_index() as f32));
+        routed.push((dest_id, dest.to_index() as f32));
+        routed.push((amount_id, 0.3));
+    }
     let mut setups = vec![
         ("plain", vec![]),
         ("drive", vec![("filter_drive", 0.5)]),
@@ -69,6 +86,7 @@ fn setups() -> Vec<(&'static str, Vec<Knob>)> {
         ("unison 7", unison(7.0).to_vec()),
         ("LFO on cutoff + pitch", lfo.to_vec()),
         ("everything", everything),
+        ("everything, routed", routed),
     ];
     // A cutoff in the middle of its range, where the filter does something.
     setups.iter_mut().for_each(|(_, knobs)| knobs.push(("cutoff", 1_500.0)));
