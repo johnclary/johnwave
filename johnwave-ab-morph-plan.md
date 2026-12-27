@@ -6,6 +6,10 @@ built or tested yet. Line numbers are from that commit, so go by the names if th
 Updated Dec 27, 2026, after the performance pass on `johnwave-performance`. That added the
 measuring tests in `johnwave/src/bench.rs` and `read_params()`, both used below.
 
+Updated again the same day, before starting, after checking it against the code: mod routes
+into a section follow `t`, the filter curve can draw a part-way Filter 2, LFO speed and
+Porta are blended on their own, and the Morph slider is a new widget.
+
 ## Goal
 
 One automatable **Morph** knob that blends the whole sound between two versions of a
@@ -114,6 +118,10 @@ already sums every route, so include both sets:
 - A's routes with each amount × `(1 - m)`
 - B's routes with each amount × `m`
 
+Routes to something inside a section (Osc 2, Filter 2, Crush, Unison Detune) use that
+section's `t` in place of `m`. Otherwise a leftover Cutoff 2 route in A, where Filter 2 is
+off, would wobble B's filter as it fades in.
+
 Matching routes add up to an exact linear blend, and different ones crossfade.
 
 Set `MAX_ROUTES = MATRIX_SLOTS * 2` in `johnwave/src/modulation.rs`, make it non-test, and
@@ -143,6 +151,9 @@ Bend Range and Porta Legato.
 `read_params()` already reads every knob except Gain and Pan once per sample and returns
 `VoiceParams`. Split it in two: build A's `Patch` from the smoothers and fades, then build
 `VoiceParams`, gain and pan from that `Patch`.
+
+LFO speed (rate, sync and division) is needed once per block and Porta only when a note
+arrives, so the per-sample blend leaves them out and two small functions handle them.
 
 Three reads happen outside the per-sample block and need care:
 
@@ -225,7 +236,11 @@ longest readout texts still fit. If they don't, use a slim row under the header.
 - Knobs always show and edit A, even when Morph is up.
 - The wave screen already draws from the voice's blended values. The filter curve in
   `freq_view` reads type, slope, Filter 2 on/off and routing from the parameters, so it
-  would be wrong once Morph moves. Feed it the blended values.
+  would be wrong once Morph moves. Feed it the blended values. `combined_response` only
+  takes Filter 2 as on or off, so add `blended_response` beside it in `shared/src/filter.rs`,
+  with Filter 2's amount and the routing as 0 to 1, mixed the way `Voice::next` does.
+- There's no slider in the UI kit yet. Add one to `shared/src/widgets.rs` that drags, resets
+  and reports like the knobs do.
 
 ### 7. Docs
 
