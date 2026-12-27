@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
+// Some of this is only used once Morph is connected.
+#[allow(dead_code)]
+mod ab;
 #[cfg(test)]
 mod bench;
 mod editor;
@@ -19,6 +22,7 @@ mod voice;
 // Shared with the other plugins; imported at the crate root so `crate::filter` etc. still work.
 use shared::fade::SwitchFade;
 use shared::{crush, filter, freq_view, knob, lfo, neon, readout, theme, widgets};
+use ab::{LfoPatch, Patch, SlotPatch};
 use env::AdsrSettings;
 use filter::{FilterSlope, FilterType};
 use lfo::{Lfo, SyncDivision};
@@ -75,6 +79,14 @@ pub struct Johnwave {
     live_sources: Arc<LiveSources>,
     /// Lets the audio thread tell the window to redraw (the waveform moved).
     repaint: RepaintNotifier,
+}
+
+/// What happens to the voices' sound on the way out: how loud, and where between the
+/// speakers.
+#[derive(Clone, Copy)]
+struct Output {
+    gain: f32,
+    pan: f32,
 }
 
 #[derive(Enum, PartialEq, Clone, Copy)]
@@ -923,101 +935,149 @@ impl Johnwave {
         }
     }
 
-    /// The mod matrix slots, as routes. Reading `.smoothed.next()` advances each amount's
-    /// smoother by one sample, so this is called exactly once per sample.
-    fn matrix_routes(&self) -> Routes {
-        matrix_routes(self.params.mod_slots.iter().map(|slot| {
-            // Every amount smoother advances, even for an Off slot, so turning the slot
-            // on later doesn't start from a stale value.
-            let amount = slot.amount.smoothed.next();
-            (slot.source.value(), slot.dest.value(), amount)
-        }))
+    /// Read every knob for this sample, to share with all voices, plus the Gain and Pan
+    /// that go on afterwards. It advances every smoother and fade by one sample, so it's
+    /// called exactly once per sample. `lfo_rates` are this block's LFO speeds (see
+    /// `update_lfo_rate`).
+    fn read_params(&mut self, lfo_rates: [f32; 2]) -> (VoiceParams, Output) {
+        let patch = self.read_patch();
+        let routes = patch.routes();
+        (self.voice_params(&patch, routes, lfo_rates), Output { gain: patch.gain, pan: patch.pan })
     }
 
-    /// Read every knob for this sample, to share with all voices. It advances every
-    /// smoother and fade by one sample, so it's called exactly once per sample.
-    /// `lfo_rates` are this block's LFO speeds (see `update_lfo_rate`).
-    fn read_params(&mut self, lfo_rates: [f32; 2]) -> VoiceParams {
+    /// The knobs as they are this sample. Reading `.smoothed.next()` advances a knob's
+    /// smoother by one sample, and the switches' fades work the same way.
+    fn read_patch(&mut self) -> Patch {
+        let p = &self.params;
+        Patch {
+            morph: p.morph.smoothed.next(),
+            skew: p.skew.smoothed.next(),
+            coarse: p.coarse.value(),
+            fine: p.fine.smoothed.next(),
+            osc2_amount: self.osc2_fade.next(),
+            osc2_morph: p.osc2_morph.smoothed.next(),
+            osc2_skew: p.osc2_skew.smoothed.next(),
+            osc2_coarse: p.osc2_coarse.value(),
+            osc2_fine: p.osc2_fine.smoothed.next(),
+            osc2_sync: p.osc2_sync.value(),
+            osc2_ring: self.ring_fade.next(),
+            osc_mix: p.osc_mix.smoothed.next(),
+            noise: p.noise.smoothed.next(),
+            noise_color: p.noise_color.smoothed.next(),
+            unison_on: p.unison_on.value(),
+            unison_voices: p.unison_voices.value(),
+            unison_detune: p.unison_detune.smoothed.next(),
+            unison_width: p.unison_width.smoothed.next(),
+            lfos: p.lfos().map(|lfo| LfoPatch::read(lfo, lfo.shape.smoothed.next())),
+            filter_type: p.filter_type.value(),
+            filter_slope: p.filter_slope.value(),
+            cutoff: p.cutoff.smoothed.next(),
+            resonance: p.resonance.smoothed.next(),
+            filter_drive: p.filter_drive.smoothed.next(),
+            filter2_amount: self.filter2_fade.next(),
+            filter_parallel: self.routing_fade.next(),
+            filter2_type: p.filter2_type.value(),
+            filter2_slope: p.filter2_slope.value(),
+            cutoff2: p.cutoff2.smoothed.next(),
+            resonance2: p.resonance2.smoothed.next(),
+            filter2_drive: p.filter2_drive.smoothed.next(),
+            crush_amount: self.crush_fade.next(),
+            crush_bits: p.crush_bits.smoothed.next(),
+            crush_steps: p.crush_steps.smoothed.next(),
+            crush_mix: p.crush_mix.smoothed.next(),
+            // The envelopes read their knobs directly, with no smoothing.
+            mod_env_attack: p.mod_env_attack.value(),
+            mod_env_decay: p.mod_env_decay.value(),
+            mod_env_sustain: p.mod_env_sustain.value(),
+            mod_env_release: p.mod_env_release.value(),
+            attack: p.attack.value(),
+            decay: p.decay.value(),
+            sustain: p.sustain.value(),
+            release: p.release.value(),
+            gain: p.gain.smoothed.next(),
+            pan: p.pan.smoothed.next(),
+            porta: p.porta.value(),
+            // Every amount smoother advances, even for an Off slot, so turning the slot
+            // on later doesn't start from a stale value.
+            slots: std::array::from_fn(|i| {
+                let slot = &p.mod_slots[i];
+                SlotPatch {
+                    source: slot.source.value(),
+                    dest: slot.dest.value(),
+                    amount: slot.amount.smoothed.next(),
+                }
+            }),
+        }
+    }
+
+    /// Turn a patch into what the voices need: some settings are combined, some change
+    /// unit, and the bend wheel and shared LFOs join in. It advances those by one sample,
+    /// so it's also called exactly once per sample.
+    fn voice_params(&mut self, patch: &Patch, routes: Routes, lfo_rates: [f32; 2]) -> VoiceParams {
         // Each LFO's settings, and its shared copy's output (used while its
         // Retrigger is off).
         let lfos: [LfoSettings; 2] = std::array::from_fn(|i| {
-            let params = self.params.lfos()[i];
-            let shape = params.shape.smoothed.next();
-            let retrigger = params.retrigger.value();
+            let LfoPatch { shape, retrigger, fade, .. } = patch.lfos[i];
             let shared = self.free_lfos[i].next_if(!retrigger, lfo_rates[i], self.sample_rate, shape);
             LfoSettings {
                 rate: lfo_rates[i],
                 shape,
-                fade_ms: params.fade.value(),
+                fade_ms: fade,
                 shared: (!retrigger).then_some(shared),
             }
         });
-        // Unison off means one copy, the plain sound.
-        let unison_voices = if self.params.unison_on.value() {
-            self.params.unison_voices.value() as usize
-        } else {
-            1
-        };
+        let unison_voices = patch.unison_copies();
         VoiceParams {
-            morph: self.params.morph.smoothed.next(),
-            osc2_amount: self.osc2_fade.next(),
-            osc2_morph: self.params.osc2_morph.smoothed.next(),
-            skew: self.params.skew.smoothed.next(),
-            osc2_skew: self.params.osc2_skew.smoothed.next(),
-            osc2_pitch_st: self.params.osc2_coarse.value() as f32
-                + self.params.osc2_fine.smoothed.next() / 100.0,
-            osc2_sync: self.params.osc2_sync.value(),
-            osc2_ring: self.ring_fade.next(),
-            osc_mix: self.params.osc_mix.smoothed.next(),
-            noise: self.params.noise.smoothed.next(),
-            noise_color: self.params.noise_color.smoothed.next(),
+            morph: patch.morph,
+            osc2_amount: patch.osc2_amount,
+            osc2_morph: patch.osc2_morph,
+            skew: patch.skew,
+            osc2_skew: patch.osc2_skew,
+            osc2_pitch_st: patch.osc2_coarse as f32 + patch.osc2_fine / 100.0,
+            osc2_sync: patch.osc2_sync,
+            osc2_ring: patch.osc2_ring,
+            osc_mix: patch.osc_mix,
+            noise: patch.noise,
+            noise_color: patch.noise_color,
             unison_voices,
-            unison_detune_ct: self.params.unison_detune.smoothed.next(),
-            unison_pan: self.unison_pan.get(unison_voices, self.params.unison_width.smoothed.next()),
+            unison_detune_ct: patch.unison_detune,
+            unison_pan: self.unison_pan.get(unison_voices, patch.unison_width),
             lfos,
             pitch_st: pitch_offset_st(
                 self.bend.next(),
                 self.params.bend_range.value() as f32,
-                self.params.coarse.value() as f32,
-                self.params.fine.smoothed.next(),
+                patch.coarse as f32,
+                patch.fine,
             ),
-            filter_type: self.params.filter_type.value(),
-            filter_slope: self.params.filter_slope.value(),
-            cutoff_hz: self.params.cutoff.smoothed.next(),
-            resonance: self.params.resonance.smoothed.next(),
-            filter_drive: self.params.filter_drive.smoothed.next(),
-            filter2_amount: self.filter2_fade.next(),
-            filter_parallel: self.routing_fade.next(),
-            filter2_type: self.params.filter2_type.value(),
-            filter2_slope: self.params.filter2_slope.value(),
-            cutoff2_hz: self.params.cutoff2.smoothed.next(),
-            resonance2: self.params.resonance2.smoothed.next(),
-            filter2_drive: self.params.filter2_drive.smoothed.next(),
-            crush_amount: self.crush_fade.next(),
-            crush_bits: self.params.crush_bits.smoothed.next(),
-            crush_steps: self.params.crush_steps.smoothed.next(),
-            crush_mix: self.params.crush_mix.smoothed.next(),
-            routes: self.matrix_routes(),
-            amp_env: self.adsr_settings(),
-            mod_env: self.mod_env_settings(),
-        }
-    }
-
-    fn adsr_settings(&self) -> AdsrSettings {
-        AdsrSettings {
-            attack_s: self.params.attack.value() / 1000.0,
-            decay_s: self.params.decay.value() / 1000.0,
-            sustain: self.params.sustain.value(),
-            release_s: self.params.release.value() / 1000.0,
-        }
-    }
-
-    fn mod_env_settings(&self) -> AdsrSettings {
-        AdsrSettings {
-            attack_s: self.params.mod_env_attack.value() / 1000.0,
-            decay_s: self.params.mod_env_decay.value() / 1000.0,
-            sustain: self.params.mod_env_sustain.value(),
-            release_s: self.params.mod_env_release.value() / 1000.0,
+            filter_type: patch.filter_type,
+            filter_slope: patch.filter_slope,
+            cutoff_hz: patch.cutoff,
+            resonance: patch.resonance,
+            filter_drive: patch.filter_drive,
+            filter2_amount: patch.filter2_amount,
+            filter_parallel: patch.filter_parallel,
+            filter2_type: patch.filter2_type,
+            filter2_slope: patch.filter2_slope,
+            cutoff2_hz: patch.cutoff2,
+            resonance2: patch.resonance2,
+            filter2_drive: patch.filter2_drive,
+            crush_amount: patch.crush_amount,
+            crush_bits: patch.crush_bits,
+            crush_steps: patch.crush_steps,
+            crush_mix: patch.crush_mix,
+            routes,
+            amp_env: AdsrSettings {
+                attack_s: patch.attack / 1000.0,
+                decay_s: patch.decay / 1000.0,
+                sustain: patch.sustain,
+                release_s: patch.release / 1000.0,
+            },
+            mod_env: AdsrSettings {
+                attack_s: patch.mod_env_attack / 1000.0,
+                decay_s: patch.mod_env_decay / 1000.0,
+                sustain: patch.mod_env_sustain,
+                release_s: patch.mod_env_release / 1000.0,
+            },
         }
     }
 }
@@ -1142,17 +1202,17 @@ impl Plugin for Johnwave {
                 next_event = context.next_event();
             }
 
-            let p = self.read_params(lfo_rates);
+            let (p, output) = self.read_params(lfo_rates);
             let (out_l, out_r) = self.voices.next(&p, self.sample_rate);
             // The OUT line: both sides together, before Gain and Pan, so it's on the same
             // scale as the screen's other lines.
             if capturing {
                 self.capture.push((out_l + out_r) / 2.0);
             }
-            let gain = self.params.gain.smoothed.next();
+            let gain = output.gain;
             // Pan works as a balance on the stereo voices. Without unison both sides are
             // the same, so it's the same equal-power pan as ever.
-            let (left, right) = pan_gains(self.params.pan.smoothed.next());
+            let (left, right) = pan_gains(output.pan);
             // The layout is always stereo, so there are exactly two channels.
             for (channel, sample) in channel_samples.into_iter().enumerate() {
                 *sample = if channel == 0 { out_l * gain * left } else { out_r * gain * right };

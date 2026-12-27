@@ -119,7 +119,8 @@ fn turn(synth: &Johnwave, (id, value): Knob, jump: bool) {
     }
 }
 
-fn synth(knobs: &[Knob], sample_rate: f32) -> Johnwave {
+/// A synth with these knobs set, ready to play.
+pub(crate) fn synth(knobs: &[Knob], sample_rate: f32) -> Johnwave {
     let mut synth = Johnwave { sample_rate, ..Default::default() };
     // Start every smoother at its knob's value, as loading a patch does.
     for (_, knob, _) in synth.params.param_map() {
@@ -173,7 +174,7 @@ fn speed() {
             black_box(synth.read_params(rates));
         });
         // The two are timed apart, so the voices get one fixed set of knob values.
-        let p = synth.read_params(rates);
+        let (p, _) = synth.read_params(rates);
         let voices = load(|| {
             black_box(synth.voices.next(black_box(&p), SR));
         });
@@ -237,7 +238,7 @@ fn fingerprint_of(knobs: &[Knob], sample_rate: f32) -> u64 {
         synth.filter2_fade.update(synth.params.filter2_on.value(), sample_rate);
         let rates = lfo_rates(&synth);
         for _ in 0..(sample_rate / 10.0) as usize {
-            let p = synth.read_params(rates);
+            let (p, _) = synth.read_params(rates);
             let (left, right) = synth.voices.next(&p, sample_rate);
             hash.add(left);
             hash.add(right);
