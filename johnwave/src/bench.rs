@@ -11,6 +11,7 @@
 //!   every number the same, it left the sound the same, bit for bit. Only compare numbers
 //!   from the same computer: `sin`, `exp` and friends round differently between CPUs.
 
+use crate::ab::Patch;
 use crate::modulation::{SlotDest, SlotSource};
 use crate::voice::{Porta, NUM_VOICES};
 use crate::Johnwave;
@@ -131,6 +132,27 @@ pub(crate) fn synth(knobs: &[Knob], sample_rate: f32) -> Johnwave {
     synth
 }
 
+/// The busiest setup, with the settings that take slow maths to blend moved elsewhere.
+fn busy_b() -> Patch {
+    let mut knobs = setups().pop().expect("there are setups").1;
+    knobs.extend([
+        ("cutoff", 4_000.0),
+        ("cutoff2", 700.0),
+        ("crush_steps", 90.0),
+        ("uni_detune", 35.0),
+        ("lfo_fade", 300.0),
+        ("lfo2_fade", -800.0),
+        ("menv_att", 40.0),
+        ("menv_dec", 900.0),
+        ("menv_rel", 700.0),
+        ("attack", 30.0),
+        ("decay", 1_500.0),
+        ("release", 900.0),
+        ("gain", 0.2),
+    ]);
+    Patch::from_values(&synth(&knobs, SR).params)
+}
+
 /// Both LFO speeds, as `process` works them out while they're not synced.
 fn lfo_rates(synth: &Johnwave) -> [f32; 2] {
     synth.params.lfos().map(|lfo| lfo.rate.value())
@@ -164,13 +186,18 @@ fn load(mut work: impl FnMut()) -> f64 {
 fn speed() {
     println!("\n8 held voices at 48 kHz, % of one core");
     println!("{:<24}{:>8}{:>8}{:>8}", "", "knobs", "voices", "total");
-    let row = |name: &str, knobs: &[Knob], playing: bool| {
-        let mut synth = synth(knobs, SR);
+    let row = |name: &str, mut synth: Johnwave, playing: bool, moving: bool| {
         let rates = lfo_rates(&synth);
         if playing {
             chord(&mut synth);
         }
+        let mut m = 0.25;
         let reading = load(|| {
+            if moving {
+                // Somewhere new every sample, from 25% to 75%.
+                m = if m < 0.75 { m + 1e-5 } else { 0.25 };
+                synth.params.ab_morph.smoothed.reset(m);
+            }
             black_box(synth.read_params(rates));
         });
         // The two are timed apart, so the voices get one fixed set of knob values.
@@ -180,10 +207,21 @@ fn speed() {
         });
         println!("{name:<24}{reading:>7.2}%{voices:>7.2}%{:>7.2}%", reading + voices);
     };
-    row("idle", &[], false);
+    row("idle", synth(&[], SR), false, false);
     for (name, knobs) in setups() {
-        row(name, &knobs, true);
+        row(name, synth(&knobs, SR), true, false);
     }
+    // Partway to a B with everything on and nearly every knob somewhere else.
+    let morphing = |knobs: &[Knob]| {
+        let mut synth = synth(knobs, SR);
+        synth.patch_b = Some(busy_b());
+        synth.params.ab_morph.smoothed.reset(0.5);
+        synth
+    };
+    let routed = setups().pop().expect("there are setups").1;
+    row("morph 50%, from plain", morphing(&[]), true, false);
+    row("morph 50%, from routed", morphing(&routed), true, false);
+    row("morph moving", morphing(&routed), true, true);
 }
 
 /// FNV-1a: a simple hash that changes completely if any bit of its input does.

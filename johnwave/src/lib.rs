@@ -3,8 +3,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
-// Some of this is only used once Morph is connected.
-#[allow(dead_code)]
 mod ab;
 #[cfg(test)]
 mod bench;
@@ -22,7 +20,7 @@ mod voice;
 // Shared with the other plugins; imported at the crate root so `crate::filter` etc. still work.
 use shared::fade::SwitchFade;
 use shared::{crush, filter, freq_view, knob, lfo, neon, readout, theme, widgets};
-use ab::{LfoPatch, Patch, SlotPatch};
+use ab::{BlendMemo, LfoPatch, Patch, SlotPatch};
 use env::AdsrSettings;
 use filter::{FilterSlope, FilterType};
 use lfo::{Lfo, SyncDivision};
@@ -67,8 +65,9 @@ pub struct Johnwave {
     /// Remembers where each unison copy is panned, until Width or the count changes.
     unison_pan: PanMemo,
     /// The audio thread's own copy of the stored B patch, refreshed once per block.
-    #[allow(dead_code)] // Nothing plays it until Morph is connected.
     patch_b: Option<Patch>,
+    /// Remembers the slow parts of blending A and B, until a knob or Morph moves.
+    blend_memo: BlendMemo,
     /// The plugin window's size and whether it's open.
     editor_state: Arc<EguiEditorState>,
     /// What the window's screen shows: the newest voice's oscillators, or nothing when
@@ -266,6 +265,12 @@ pub struct SynthParams {
     /// `nested(array)` saves slot 1 as `mod_src_1`, `mod_dst_1`, `mod_amt_1`, and so on.
     #[nested(array, group = "Mod Matrix")]
     pub mod_slots: [ModSlotParams; MATRIX_SLOTS],
+
+    /// How far the sound is from A (the knobs) to B (the stored patch). It does nothing
+    /// while B is empty. It isn't called `morph` because that's the Shape knob's id. Last
+    /// in the list, so the knobs before it keep their places on controllers.
+    #[id = "ab_morph"]
+    pub ab_morph: FloatParam,
 
     // Which lines the oscillator screen shows, from its chips. These are saved with the
     // patch but aren't parameters: the DAW doesn't list them and they can't be
@@ -713,6 +718,12 @@ impl Default for SynthParams {
             // `from_fn` builds the array by calling this once per slot (i = 0, 1, ...).
             mod_slots: std::array::from_fn(|i| ModSlotParams::new(i + 1)),
 
+            ab_morph: FloatParam::new("Morph", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit("%")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+
             // Everything showing to start with.
             screen_mix: Arc::new(AtomicBool::new(true)),
             screen_out: Arc::new(AtomicBool::new(true)),
@@ -850,6 +861,7 @@ impl Default for Johnwave {
             routing_fade: SwitchFade::default(),
             unison_pan: PanMemo::default(),
             patch_b: None,
+            blend_memo: BlendMemo::default(),
             editor_state: editor::default_state(),
             display: Arc::new(SharedScreen::default()),
             capture: Arc::new(OutputCapture::default()),
@@ -863,7 +875,7 @@ impl Default for Johnwave {
 impl Johnwave {
     fn handle_event(&mut self, event: NoteEvent<()>) {
         let porta = Porta {
-            seconds: self.params.porta.value() / 1000.0,
+            seconds: self.porta_ms() / 1000.0,
             legato_only: self.params.porta_legato.value(),
         };
         match event {
@@ -917,12 +929,31 @@ impl Johnwave {
     /// shared copy is also lined up with the song position, so its cycle always lands on
     /// the beat.
     fn update_lfo_rate(&mut self, i: usize, transport: &Transport) -> f32 {
-        let lfo = self.params.lfos()[i];
-        if !lfo.sync.value() {
-            return lfo.rate.value();
+        let lfo = self.lfo_patch(i);
+        if !lfo.sync {
+            return lfo.rate;
         }
-        let follow_song = !lfo.retrigger.value();
-        self.free_lfos[i].synced_rate(lfo.division.value(), transport, follow_song)
+        self.free_lfos[i].synced_rate(lfo.division, transport, !lfo.retrigger)
+    }
+
+    /// LFO `i`'s settings, partway to B's if Morph is up. This runs between samples, so it
+    /// looks at where Morph last got to (`previous_value`) without moving it on.
+    fn lfo_patch(&self, i: usize) -> LfoPatch {
+        let lfo = self.params.lfos()[i];
+        let a = LfoPatch::read(lfo, lfo.shape.value());
+        match &self.patch_b {
+            Some(b) => ab::blend_lfo(lfo, &a, &b.lfos[i], self.params.ab_morph.smoothed.previous_value()),
+            None => a,
+        }
+    }
+
+    /// The Porta time in ms, partway to B's in the same way.
+    fn porta_ms(&self) -> f32 {
+        let a = self.params.porta.value();
+        match &self.patch_b {
+            Some(b) => ab::blend_porta(&self.params, a, b.porta, self.params.ab_morph.smoothed.previous_value()),
+            None => a,
+        }
     }
 
     /// Once per block: copy the stored B, in case it has changed. The audio thread can't
@@ -962,13 +993,18 @@ impl Johnwave {
         }
     }
 
-    /// Read every knob for this sample, to share with all voices, plus the Gain and Pan
-    /// that go on afterwards. It advances every smoother and fade by one sample, so it's
+    /// Read every knob for this sample and blend in B, to share with all voices, plus the
+    /// Gain and Pan that go on afterwards. It advances every smoother and fade by one sample, so it's
     /// called exactly once per sample. `lfo_rates` are this block's LFO speeds (see
     /// `update_lfo_rate`).
     fn read_params(&mut self, lfo_rates: [f32; 2]) -> (VoiceParams, Output) {
-        let patch = self.read_patch();
-        let routes = patch.routes();
+        let a = self.read_patch();
+        // Morph moves on every sample, even while there's no B for it to go to.
+        let m = self.params.ab_morph.smoothed.next();
+        let (patch, routes) = match &self.patch_b {
+            Some(b) => ab::blend(&self.params, &a, b, m, &mut self.blend_memo),
+            None => (a, a.routes()),
+        };
         (self.voice_params(&patch, routes, lfo_rates), Output { gain: patch.gain, pan: patch.pan })
     }
 

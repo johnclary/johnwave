@@ -283,14 +283,67 @@ impl LfoPatch {
 /// One setting, `t` of the way from `a` to `b` (0..=1). It moves the way turning the knob
 /// would, so halfway between two cutoffs is halfway round the knob, not halfway in Hz.
 fn blend_knob(knob: &FloatParam, a: f32, b: f32, t: f32) -> f32 {
-    // The ends come out exact, and settings that match skip the slow maths.
-    if t == 0.0 || a == b {
-        return a;
+    KnobMemo::default().blend(knob, a, b, t)
+}
+
+/// Does the work of `blend_knob`, and remembers it. Knobs with a curve (cutoffs, times)
+/// need slow maths, but most of the time neither they nor Morph are moving, so the last
+/// answer is still right. While only Morph moves, two thirds of the work is still saved.
+#[derive(Clone, Copy)]
+struct KnobMemo {
+    a: f32,
+    b: f32,
+    /// Where `a` and `b` are on the knob, 0..=1.
+    positions: (f32, f32),
+    t: f32,
+    blended: f32,
+}
+
+impl Default for KnobMemo {
+    fn default() -> Self {
+        // NaN isn't equal to anything, even itself, so the first use always works it out.
+        Self { a: f32::NAN, b: f32::NAN, positions: (0.0, 0.0), t: f32::NAN, blended: 0.0 }
     }
-    if t == 1.0 {
-        return b;
+}
+
+impl KnobMemo {
+    fn blend(&mut self, knob: &FloatParam, a: f32, b: f32, t: f32) -> f32 {
+        // The ends come out exact, and settings that match need no work.
+        if t == 0.0 || a == b {
+            return a;
+        }
+        if t == 1.0 {
+            return b;
+        }
+        let same_ends = a == self.a && b == self.b;
+        if !same_ends {
+            (self.a, self.b) = (a, b);
+            self.positions = (knob.preview_normalized(a), knob.preview_normalized(b));
+        }
+        if !same_ends || t != self.t {
+            self.t = t;
+            self.blended = knob.preview_plain(blend_amount(self.positions.0, self.positions.1, t));
+        }
+        self.blended
     }
-    knob.preview_plain(blend_amount(knob.preview_normalized(a), knob.preview_normalized(b), t))
+}
+
+/// A `KnobMemo` for every knob with a curve that `blend` works out each sample. The other
+/// knobs are quick enough without.
+#[derive(Clone, Copy, Default)]
+pub struct BlendMemo {
+    unison_detune: KnobMemo,
+    lfo_fades: [KnobMemo; 2],
+    cutoff: KnobMemo,
+    cutoff2: KnobMemo,
+    crush_steps: KnobMemo,
+    mod_env_attack: KnobMemo,
+    mod_env_decay: KnobMemo,
+    mod_env_release: KnobMemo,
+    attack: KnobMemo,
+    decay: KnobMemo,
+    release: KnobMemo,
+    gain: KnobMemo,
 }
 
 /// The same for a plain 0..=1 amount.
@@ -351,7 +404,9 @@ impl SectionTs {
 /// - LFO speeds, needed once per block: see `blend_lfo`.
 /// - Porta, needed when a note starts: see `blend_porta`.
 /// - The mod slots, because two sets can't be squeezed into one. Use the routes instead.
-pub fn blend(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> (Patch, Routes) {
+///
+/// `memo` only saves time. The answer is the same whatever's in it.
+pub fn blend(p: &SynthParams, a: &Patch, b: &Patch, m: f32, memo: &mut BlendMemo) -> (Patch, Routes) {
     if m == 0.0 {
         return (*a, a.routes());
     }
@@ -378,34 +433,36 @@ pub fn blend(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> (Patch, Routes) {
         noise_color: blend_knob(&p.noise_color, a.noise_color, b.noise_color, m),
         unison_on: main.unison_on,
         unison_voices: main.unison_voices,
-        unison_detune: blend_knob(&p.unison_detune, a.unison_detune, b.unison_detune, unison),
+        unison_detune: memo.unison_detune.blend(&p.unison_detune, a.unison_detune, b.unison_detune, unison),
         unison_width: blend_knob(&p.unison_width, a.unison_width, b.unison_width, unison),
-        lfos: std::array::from_fn(|i| blend_lfo_except_rate(p.lfos()[i], &a.lfos[i], &b.lfos[i], m)),
+        lfos: std::array::from_fn(|i| {
+            blend_lfo_except_rate(p.lfos()[i], &a.lfos[i], &b.lfos[i], m, &mut memo.lfo_fades[i])
+        }),
         filter_type: main.filter_type,
         filter_slope: main.filter_slope,
-        cutoff: blend_knob(&p.cutoff, a.cutoff, b.cutoff, m),
+        cutoff: memo.cutoff.blend(&p.cutoff, a.cutoff, b.cutoff, m),
         resonance: blend_knob(&p.resonance, a.resonance, b.resonance, m),
         filter_drive: blend_knob(&p.filter_drive, a.filter_drive, b.filter_drive, m),
         filter2_amount: blend_amount(a.filter2_amount, b.filter2_amount, m),
         filter_parallel: blend_amount(a.filter_parallel, b.filter_parallel, filter2),
         filter2_type: filter2_main.filter2_type,
         filter2_slope: filter2_main.filter2_slope,
-        cutoff2: blend_knob(&p.cutoff2, a.cutoff2, b.cutoff2, filter2),
+        cutoff2: memo.cutoff2.blend(&p.cutoff2, a.cutoff2, b.cutoff2, filter2),
         resonance2: blend_knob(&p.resonance2, a.resonance2, b.resonance2, filter2),
         filter2_drive: blend_knob(&p.filter2_drive, a.filter2_drive, b.filter2_drive, filter2),
         crush_amount: blend_amount(a.crush_amount, b.crush_amount, m),
         crush_bits: blend_knob(&p.crush_bits, a.crush_bits, b.crush_bits, crush),
-        crush_steps: blend_knob(&p.crush_steps, a.crush_steps, b.crush_steps, crush),
+        crush_steps: memo.crush_steps.blend(&p.crush_steps, a.crush_steps, b.crush_steps, crush),
         crush_mix: blend_knob(&p.crush_mix, a.crush_mix, b.crush_mix, crush),
-        mod_env_attack: blend_knob(&p.mod_env_attack, a.mod_env_attack, b.mod_env_attack, m),
-        mod_env_decay: blend_knob(&p.mod_env_decay, a.mod_env_decay, b.mod_env_decay, m),
+        mod_env_attack: memo.mod_env_attack.blend(&p.mod_env_attack, a.mod_env_attack, b.mod_env_attack, m),
+        mod_env_decay: memo.mod_env_decay.blend(&p.mod_env_decay, a.mod_env_decay, b.mod_env_decay, m),
         mod_env_sustain: blend_knob(&p.mod_env_sustain, a.mod_env_sustain, b.mod_env_sustain, m),
-        mod_env_release: blend_knob(&p.mod_env_release, a.mod_env_release, b.mod_env_release, m),
-        attack: blend_knob(&p.attack, a.attack, b.attack, m),
-        decay: blend_knob(&p.decay, a.decay, b.decay, m),
+        mod_env_release: memo.mod_env_release.blend(&p.mod_env_release, a.mod_env_release, b.mod_env_release, m),
+        attack: memo.attack.blend(&p.attack, a.attack, b.attack, m),
+        decay: memo.decay.blend(&p.decay, a.decay, b.decay, m),
         sustain: blend_knob(&p.sustain, a.sustain, b.sustain, m),
-        release: blend_knob(&p.release, a.release, b.release, m),
-        gain: blend_knob(&p.gain, a.gain, b.gain, m),
+        release: memo.release.blend(&p.release, a.release, b.release, m),
+        gain: memo.gain.blend(&p.gain, a.gain, b.gain, m),
         pan: blend_knob(&p.pan, a.pan, b.pan, m),
         porta: a.porta,
         slots: a.slots,
@@ -427,11 +484,12 @@ fn blend_routes(a: &Patch, b: &Patch, m: f32, ts: &SectionTs) -> Routes {
 /// uses the Rate knob (the other is synced to the song), the rate stays at that one's.
 pub fn blend_lfo(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32) -> LfoPatch {
     let t = section_t(amount(!a.sync), amount(!b.sync), m);
-    LfoPatch { rate: blend_knob(&p.rate, a.rate, b.rate, t), ..blend_lfo_except_rate(p, a, b, m) }
+    let rest = blend_lfo_except_rate(p, a, b, m, &mut KnobMemo::default());
+    LfoPatch { rate: blend_knob(&p.rate, a.rate, b.rate, t), ..rest }
 }
 
 /// The same, with the rate left at A's.
-fn blend_lfo_except_rate(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32) -> LfoPatch {
+fn blend_lfo_except_rate(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32, fade: &mut KnobMemo) -> LfoPatch {
     let main = flip(a, b, m);
     LfoPatch {
         rate: a.rate,
@@ -439,13 +497,13 @@ fn blend_lfo_except_rate(p: &LfoParams, a: &LfoPatch, b: &LfoPatch, m: f32) -> L
         retrigger: main.retrigger,
         sync: main.sync,
         division: main.division,
-        fade: blend_knob(&p.fade, a.fade, b.fade, m),
+        fade: fade.blend(&p.fade, a.fade, b.fade, m),
     }
 }
 
 /// The Porta time in ms, `m` of the way from `a` to `b`.
-pub fn blend_porta(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> f32 {
-    blend_knob(&p.porta, a.porta, b.porta, m)
+pub fn blend_porta(p: &SynthParams, a: f32, b: f32, m: f32) -> f32 {
+    blend_knob(&p.porta, a, b, m)
 }
 
 #[cfg(test)]
@@ -453,6 +511,7 @@ mod tests {
     use super::*;
     use crate::bench::synth;
     use crate::modulation::{self, ModDest, ModSources, MAX_ROUTES};
+    use crate::voice::Porta;
     use nice_plug::prelude::*;
     use std::collections::BTreeMap;
 
@@ -487,8 +546,16 @@ mod tests {
 
     #[test]
     fn every_smoother_advances_once_per_sample() {
+        // With B empty, then with one stored.
+        for b in [None, Some(a_and_b().1)] {
+            smoothers_advance_once_per_sample(b);
+        }
+    }
+
+    fn smoothers_advance_once_per_sample(b: Option<Patch>) {
         const SAMPLES: usize = 100;
         let mut synth = scattered(false);
+        synth.patch_b = b;
         let twin = scattered(false);
         for _ in 0..SAMPLES {
             synth.read_params([1.0; 2]);
@@ -508,7 +575,7 @@ mod tests {
             moving += 1;
         }
         // 16 mod amounts, and everything else that's smoothed.
-        assert!(moving >= 36, "only {moving} were moving");
+        assert!(moving >= 37, "only {moving} were moving");
     }
 
     #[test]
@@ -553,12 +620,31 @@ mod tests {
         (patch_at(|i, _| position_a(i)), patch_at(|i, _| position_b(i)))
     }
 
+    /// `blend` with nothing remembered from before.
+    fn blend(p: &SynthParams, a: &Patch, b: &Patch, m: f32) -> (Patch, Routes) {
+        super::blend(p, a, b, m, &mut BlendMemo::default())
+    }
+
+    #[test]
+    fn remembering_never_changes_the_answer() {
+        // One memo for everything, with Morph, then A, then B changing in between.
+        let p = SynthParams::default();
+        let (a, b) = a_and_b();
+        let (a, b, c) = (all_on(a), all_on(b), all_on(Patch::default()));
+        let mut memo = BlendMemo::default();
+        for (a, b) in [(a, b), (c, b), (c, a), (a, c), (a, b)] {
+            for m in [0.3, 0.3, 0.7, 1.0, 0.7, 0.0, 0.3] {
+                assert_eq!(super::blend(&p, &a, &b, m, &mut memo).0, blend(&p, &a, &b, m).0, "at {m}");
+            }
+        }
+    }
+
     /// `blend` with the parts it leaves out filled in, apart from the mod slots.
     fn blend_all(a: &Patch, b: &Patch, m: f32) -> Patch {
         let p = SynthParams::default();
         Patch {
             lfos: std::array::from_fn(|i| blend_lfo(p.lfos()[i], &a.lfos[i], &b.lfos[i], m)),
-            porta: blend_porta(&p, a, b, m),
+            porta: blend_porta(&p, a.porta, b.porta, m),
             ..blend(&p, a, b, m).0
         }
     }
@@ -895,5 +981,60 @@ mod tests {
         drop(lock);
         synth.update_patch_b();
         assert_eq!(synth.patch_b, Some(b));
+    }
+
+    /// A synth with its knobs scattered, Morph at `m`, and this B.
+    fn morphing(b: Option<Patch>, m: f32) -> crate::Johnwave {
+        let mut synth = scattered(true);
+        synth.patch_b = b;
+        synth.params.ab_morph.smoothed.reset(m);
+        synth
+    }
+
+    /// A moment of a chord, as left and right pairs, with Gain and Pan alongside.
+    fn play(mut synth: crate::Johnwave) -> Vec<[f32; 4]> {
+        let porta = Porta { seconds: synth.porta_ms() / 1000.0, legato_only: false };
+        for note in [40, 52, 59] {
+            synth.voices.note_on(note, 0.8, 48_000.0, porta);
+        }
+        let mut played = Vec::new();
+        for _ in 0..50 {
+            let rates = [0, 1].map(|i| synth.lfo_patch(i).rate);
+            for _ in 0..100 {
+                let (p, output) = synth.read_params(rates);
+                let (left, right) = synth.voices.next(&p, 48_000.0);
+                played.push([left, right, output.gain, output.pan]);
+            }
+        }
+        played
+    }
+
+    #[test]
+    fn morph_does_nothing_without_b_or_at_zero() {
+        let plain = play(morphing(None, 0.0));
+        assert!(plain.iter().any(|frame| frame[0].abs() > 0.01), "silent");
+        assert_eq!(play(morphing(None, 0.6)), plain);
+        assert_eq!(play(morphing(Some(a_and_b().1), 0.0)), plain);
+    }
+
+    #[test]
+    fn full_morph_sounds_exactly_like_b() {
+        // A synth with other knobs, morphed all the way to this one's settings.
+        let synth_b = morphing(None, 0.0);
+        let b = Patch::from_values(&synth_b.params);
+        let mut synth = synth(&[], 48_000.0);
+        // `scattered` resets its synth once more, which moves on the random LFO levels.
+        synth.reset();
+        synth.patch_b = Some(b);
+        synth.params.ab_morph.smoothed.reset(1.0);
+        let (morphed, expected) = (play(synth), play(synth_b));
+        assert_eq!(morphed, expected);
+    }
+
+    #[test]
+    fn morph_has_its_own_id_at_the_end_of_the_list() {
+        let ids: Vec<String> = SynthParams::default().param_map().into_iter().map(|(id, ..)| id).collect();
+        assert!(ids.contains(&"morph".to_string())); // Shape
+        assert_eq!(ids.last().unwrap(), "ab_morph");
     }
 }
