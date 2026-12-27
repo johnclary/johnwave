@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod bench;
 mod editor;
 mod env;
 mod modulation;
@@ -919,7 +921,6 @@ impl Johnwave {
 
     /// The mod matrix slots, as routes. Reading `.smoothed.next()` advances each amount's
     /// smoother by one sample, so this is called exactly once per sample.
-
     fn matrix_routes(&self) -> Routes {
         matrix_routes(self.params.mod_slots.iter().map(|slot| {
             // Every amount smoother advances, even for an Off slot, so turning the slot
@@ -927,6 +928,74 @@ impl Johnwave {
             let amount = slot.amount.smoothed.next();
             (slot.source.value(), slot.dest.value(), amount)
         }))
+    }
+
+    /// Read every knob for this sample, to share with all voices. It advances every
+    /// smoother and fade by one sample, so it's called exactly once per sample.
+    /// `lfo_rates` are this block's LFO speeds (see `update_lfo_rate`).
+    fn read_params(&mut self, lfo_rates: [f32; 2]) -> VoiceParams {
+        // Each LFO's settings, and its shared copy's output (used while its
+        // Retrigger is off).
+        let lfos: [LfoSettings; 2] = std::array::from_fn(|i| {
+            let params = self.params.lfos()[i];
+            let shape = params.shape.smoothed.next();
+            let shared = self.free_lfos[i].next(lfo_rates[i], self.sample_rate, shape);
+            LfoSettings {
+                rate: lfo_rates[i],
+                shape,
+                fade_ms: params.fade.value(),
+                shared: (!params.retrigger.value()).then_some(shared),
+            }
+        });
+        // Unison off means one copy, the plain sound.
+        let unison_voices = if self.params.unison_on.value() {
+            self.params.unison_voices.value() as usize
+        } else {
+            1
+        };
+        VoiceParams {
+            morph: self.params.morph.smoothed.next(),
+            osc2_amount: self.osc2_fade.next(),
+            osc2_morph: self.params.osc2_morph.smoothed.next(),
+            skew: self.params.skew.smoothed.next(),
+            osc2_skew: self.params.osc2_skew.smoothed.next(),
+            osc2_pitch_st: self.params.osc2_coarse.value() as f32
+                + self.params.osc2_fine.smoothed.next() / 100.0,
+            osc2_sync: self.params.osc2_sync.value(),
+            osc2_ring: self.ring_fade.next(),
+            osc_mix: self.params.osc_mix.smoothed.next(),
+            noise: self.params.noise.smoothed.next(),
+            noise_color: self.params.noise_color.smoothed.next(),
+            unison_voices,
+            unison_detune_ct: self.params.unison_detune.smoothed.next(),
+            unison_pan: unison::pans(unison_voices, self.params.unison_width.smoothed.next()),
+            lfos,
+            pitch_st: pitch_offset_st(
+                self.bend.next(),
+                self.params.bend_range.value() as f32,
+                self.params.coarse.value() as f32,
+                self.params.fine.smoothed.next(),
+            ),
+            filter_type: self.params.filter_type.value(),
+            filter_slope: self.params.filter_slope.value(),
+            cutoff_hz: self.params.cutoff.smoothed.next(),
+            resonance: self.params.resonance.smoothed.next(),
+            filter_drive: self.params.filter_drive.smoothed.next(),
+            filter2_amount: self.filter2_fade.next(),
+            filter_parallel: self.routing_fade.next(),
+            filter2_type: self.params.filter2_type.value(),
+            filter2_slope: self.params.filter2_slope.value(),
+            cutoff2_hz: self.params.cutoff2.smoothed.next(),
+            resonance2: self.params.resonance2.smoothed.next(),
+            filter2_drive: self.params.filter2_drive.smoothed.next(),
+            crush_amount: self.crush_fade.next(),
+            crush_bits: self.params.crush_bits.smoothed.next(),
+            crush_steps: self.params.crush_steps.smoothed.next(),
+            crush_mix: self.params.crush_mix.smoothed.next(),
+            routes: self.matrix_routes(),
+            amp_env: self.adsr_settings(),
+            mod_env: self.mod_env_settings(),
+        }
     }
 
     fn adsr_settings(&self) -> AdsrSettings {
@@ -1068,70 +1137,7 @@ impl Plugin for Johnwave {
                 next_event = context.next_event();
             }
 
-            // Read every knob once per sample, then share the values with all voices.
-            // Each LFO's settings, and its shared copy's output (used while its
-            // Retrigger is off).
-            let lfos: [LfoSettings; 2] = std::array::from_fn(|i| {
-                let params = self.params.lfos()[i];
-                let shape = params.shape.smoothed.next();
-                let shared = self.free_lfos[i].next(lfo_rates[i], self.sample_rate, shape);
-                LfoSettings {
-                    rate: lfo_rates[i],
-                    shape,
-                    fade_ms: params.fade.value(),
-                    shared: (!params.retrigger.value()).then_some(shared),
-                }
-            });
-            // Unison off means one copy, the plain sound.
-            let unison_voices = if self.params.unison_on.value() {
-                self.params.unison_voices.value() as usize
-            } else {
-                1
-            };
-            let p = VoiceParams {
-                morph: self.params.morph.smoothed.next(),
-                osc2_amount: self.osc2_fade.next(),
-                osc2_morph: self.params.osc2_morph.smoothed.next(),
-                skew: self.params.skew.smoothed.next(),
-                osc2_skew: self.params.osc2_skew.smoothed.next(),
-                osc2_pitch_st: self.params.osc2_coarse.value() as f32
-                    + self.params.osc2_fine.smoothed.next() / 100.0,
-                osc2_sync: self.params.osc2_sync.value(),
-                osc2_ring: self.ring_fade.next(),
-                osc_mix: self.params.osc_mix.smoothed.next(),
-                noise: self.params.noise.smoothed.next(),
-                noise_color: self.params.noise_color.smoothed.next(),
-                unison_voices,
-                unison_detune_ct: self.params.unison_detune.smoothed.next(),
-                unison_pan: unison::pans(unison_voices, self.params.unison_width.smoothed.next()),
-                lfos,
-                pitch_st: pitch_offset_st(
-                    self.bend.next(),
-                    self.params.bend_range.value() as f32,
-                    self.params.coarse.value() as f32,
-                    self.params.fine.smoothed.next(),
-                ),
-                filter_type: self.params.filter_type.value(),
-                filter_slope: self.params.filter_slope.value(),
-                cutoff_hz: self.params.cutoff.smoothed.next(),
-                resonance: self.params.resonance.smoothed.next(),
-                filter_drive: self.params.filter_drive.smoothed.next(),
-                filter2_amount: self.filter2_fade.next(),
-                filter_parallel: self.routing_fade.next(),
-                filter2_type: self.params.filter2_type.value(),
-                filter2_slope: self.params.filter2_slope.value(),
-                cutoff2_hz: self.params.cutoff2.smoothed.next(),
-                resonance2: self.params.resonance2.smoothed.next(),
-                filter2_drive: self.params.filter2_drive.smoothed.next(),
-                crush_amount: self.crush_fade.next(),
-                crush_bits: self.params.crush_bits.smoothed.next(),
-                crush_steps: self.params.crush_steps.smoothed.next(),
-                crush_mix: self.params.crush_mix.smoothed.next(),
-                routes: self.matrix_routes(),
-                amp_env: self.adsr_settings(),
-                mod_env: self.mod_env_settings(),
-            };
-
+            let p = self.read_params(lfo_rates);
             let (out_l, out_r) = self.voices.next(&p, self.sample_rate);
             // The OUT line: both sides together, before Gain and Pan, so it's on the same
             // scale as the screen's other lines.
