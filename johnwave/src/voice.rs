@@ -10,7 +10,7 @@
 
 use crate::crush::{self, Crusher};
 use crate::env::{Adsr, AdsrSettings};
-use crate::filter::{Filter, FilterSlope, FilterType};
+use crate::filter::{Filter, FilterMemo, FilterSlope, FilterType};
 use crate::lfo::{Lfo, LfoOut};
 use crate::modulation::{self, ModSources, Routes};
 use crate::noise::Noise;
@@ -183,6 +183,10 @@ pub struct Voice {
     /// One of each filter and one crusher per side: [left, right].
     filter: [Filter; 2],
     filter2: [Filter; 2],
+    /// Remembers each filter's worked-out settings while they don't move. Both sides
+    /// share them.
+    filter_memo: FilterMemo,
+    filter2_memo: FilterMemo,
     crusher: [Crusher; 2],
     amp_env: Adsr,
     mod_env: Adsr,
@@ -221,6 +225,8 @@ impl Default for Voice {
             noise: Noise::default(),
             filter: Default::default(),
             filter2: Default::default(),
+            filter_memo: FilterMemo::default(),
+            filter2_memo: FilterMemo::default(),
             crusher: Default::default(),
             amp_env: Adsr::default(),
             mod_env: Adsr::default(),
@@ -523,6 +529,11 @@ impl Voice {
             resonance2,
         };
 
+        let filter = self.filter_memo.coefs(p.filter_type, p.filter_slope, cutoff, resonance, drive, sample_rate);
+        let filter2 = filter2_on.then(|| {
+            self.filter2_memo.coefs(p.filter2_type, p.filter2_slope, cutoff2, resonance2, drive2, sample_rate)
+        });
+
         // Each side gets its own crusher and filter. Fed the same signal (one copy, or
         // Width at 0) they come out identical.
         for (side, x) in sides.iter_mut().enumerate() {
@@ -532,30 +543,14 @@ impl Voice {
                 *x += (crushed - *x) * mix;
             }
             let dry = *x;
-            *x = self.filter[side].process(
-                dry,
-                p.filter_type,
-                p.filter_slope,
-                cutoff,
-                resonance,
-                drive,
-                sample_rate,
-            );
-            if filter2_on {
+            *x = self.filter[side].run(dry, &filter);
+            if let Some(filter2) = &filter2 {
                 // Serial feeds Filter 1's output into Filter 2 and keeps only Filter 2's.
                 // Parallel feeds Filter 2 the same sound as Filter 1 and mixes the two
                 // 50/50. Mid-fade between them, both blend smoothly.
                 let par = p.filter_parallel;
                 let input2 = *x + (dry - *x) * par;
-                let out2 = self.filter2[side].process(
-                    input2,
-                    p.filter2_type,
-                    p.filter2_slope,
-                    cutoff2,
-                    resonance2,
-                    drive2,
-                    sample_rate,
-                );
+                let out2 = self.filter2[side].run(input2, filter2);
                 let routed = out2 + ((*x + out2) * 0.5 - out2) * par;
                 // Fading the switch off slides back to Filter 1 alone.
                 *x += (routed - *x) * p.filter2_amount;
@@ -664,7 +659,9 @@ impl VoicePool {
 
     /// The sum of all voices for one sample, as (left, right).
     pub fn next(&mut self, p: &VoiceParams, sample_rate: f32) -> (f32, f32) {
-        self.voices.iter_mut().fold((0.0, 0.0), |(l, r), v| {
+        // `Voice::next` checks for silence too, but it's a big function, and skipping the
+        // call altogether makes silent voices cheaper.
+        self.voices.iter_mut().filter(|v| v.is_active()).fold((0.0, 0.0), |(l, r), v| {
             let (vl, vr) = v.next(p, sample_rate);
             (l + vl, r + vr)
         })

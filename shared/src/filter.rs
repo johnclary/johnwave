@@ -18,6 +18,7 @@
 //! gets the resonance: the first is fixed at the damping of a 4-pole Butterworth filter,
 //! so at 0% resonance the pair is flat, and at 100% there's one peak, not two stacked up.
 
+use crate::memo::Memo;
 use nice_plug::prelude::Enum;
 use std::f32::consts::PI;
 
@@ -112,6 +113,64 @@ impl Stage {
     }
 }
 
+/// A filter's settings, worked out and ready to run. Both sides of a stereo sound can
+/// share one of these, so the slow maths is done once rather than twice.
+#[derive(Clone, Copy, Debug)]
+pub struct FilterCoefs {
+    kind: FilterType,
+    slope: FilterSlope,
+    /// The cutoff, as the stages want it.
+    g: f32,
+    /// The damping, from Resonance.
+    k: f32,
+    /// 0..=1.
+    drive: f32,
+    /// How much Drive boosts the input, and tanh of that.
+    gain: f32,
+    gain_tanh: f32,
+}
+
+/// Works out `FilterCoefs`, only redoing the slow maths when the cutoff or drive moves.
+/// Keep one for each filter, so each remembers its own settings.
+#[derive(Default)]
+pub struct FilterMemo {
+    tan: Memo,
+    tanh: Memo,
+}
+
+impl FilterMemo {
+    /// `resonance` and `drive` run 0..=1.
+    pub fn coefs(
+        &mut self,
+        kind: FilterType,
+        slope: FilterSlope,
+        cutoff_hz: f32,
+        resonance: f32,
+        drive: f32,
+        sample_rate: f32,
+    ) -> FilterCoefs {
+        // Keep the cutoff in a safe range. tan() blows up approaching Nyquist.
+        let cutoff = cutoff_hz.clamp(10.0, 0.45 * sample_rate);
+        let res = resonance.clamp(0.0, 1.0);
+        let drive = drive.clamp(0.0, 1.0);
+        let gain = MAX_DRIVE_GAIN * drive;
+        // Damping at 0% resonance.
+        let k_max = match slope {
+            FilterSlope::Db12 => K_MAX,
+            FilterSlope::Db24 => K_24_SECOND,
+        };
+        FilterCoefs {
+            kind,
+            slope,
+            g: self.tan.get(PI * cutoff / sample_rate, f32::tan),
+            k: k_max + (K_MIN - k_max) * res,
+            drive,
+            gain,
+            gain_tanh: self.tanh.get(gain, f32::tanh),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Filter {
     stages: [Stage; 2],
@@ -123,6 +182,9 @@ impl Filter {
     }
 
     /// Filter one sample. `resonance` and `drive` run 0..=1.
+    ///
+    /// This works everything out from scratch. If two sides share their settings, or
+    /// they rarely move, `FilterMemo` and `run` are faster and sound exactly the same.
     #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
@@ -134,18 +196,19 @@ impl Filter {
         drive: f32,
         sample_rate: f32,
     ) -> f32 {
-        // Keep the cutoff in a safe range. tan() blows up approaching Nyquist.
-        let cutoff = cutoff_hz.clamp(10.0, 0.45 * sample_rate);
-        let g = (PI * cutoff / sample_rate).tan();
-        let res = resonance.clamp(0.0, 1.0);
-        let drive = drive.clamp(0.0, 1.0);
+        let coefs = FilterMemo::default().coefs(kind, slope, cutoff_hz, resonance, drive, sample_rate);
+        self.run(input, &coefs)
+    }
+
+    /// Filter one sample with settings that are already worked out.
+    pub fn run(&mut self, input: f32, coefs: &FilterCoefs) -> f32 {
+        let &FilterCoefs { kind, slope, g, k, drive, gain, gain_tanh } = coefs;
 
         // tanh(gain·x) / tanh(gain): a full-scale peak stays at full scale, quieter parts
         // are boosted and rounded. As the gain shrinks toward 0 this becomes plain x, so
         // the sound changes smoothly as Drive leaves 0%.
-        let gain = MAX_DRIVE_GAIN * drive;
         let input = if gain > 1e-3 {
-            (gain * input).tanh() / gain.tanh()
+            (gain * input).tanh() / gain_tanh
         } else {
             input
         };
@@ -155,11 +218,9 @@ impl Filter {
                 // Keep the unused second stage empty, so switching to 24 dB mid-note
                 // starts it fresh instead of from a leftover old state.
                 self.stages[1] = Stage::default();
-                let k = K_MAX + (K_MIN - K_MAX) * res;
                 self.stages[0].process(input, kind, g, k, drive)
             }
             FilterSlope::Db24 => {
-                let k = K_24_SECOND + (K_MIN - K_24_SECOND) * res;
                 let first = self.stages[0].process(input, kind, g, K_24_FIRST, drive);
                 self.stages[1].process(first, kind, g, k, drive)
             }
