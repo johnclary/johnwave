@@ -133,8 +133,11 @@ Then rescan in your DAW.
 
 ## Todo
 
+- audit memory usage
+- ability to save preset patches and morph between them
+- built in reverb
 - ability to type in param values (with right click?)
-- ability to edit lfo shape while modding
+- ability to edit mod sources (lfo and env) shape while in mod mode
 - rename noise knob to "level" or "gain"
 - PAR's readout says "Filter Parallel: On/Off"; maybe "Parallel/Serial" reads better
 - show mod adjustments in readout
