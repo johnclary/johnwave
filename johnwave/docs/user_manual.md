@@ -1,8 +1,8 @@
 # johnwave user manual
 
-A small polyphonic synth: two morphing oscillators with stereo unison, a pitch-tracking
-bitcrusher, two resonant multi-type filters, two envelopes, two LFOs and a mod matrix to
-route them.
+A small polyphonic synth: two morphing oscillators with stereo unison, a noise source, a
+pitch-tracking bitcrusher, two resonant multi-type filters, two envelopes, two LFOs and a
+mod matrix to route them.
 
 ## Parameters
 
@@ -22,18 +22,22 @@ patches](#morphing-between-two-patches).
 
 ### Oscillator
 
-| Param | Range  | Default | What it does                                                                                |
-| ----- | ------ | ------- | ------------------------------------------------------------------------------------------- |
-| Shape | 0–100% | 0%      | Morphs the wave: 0% sine, 33% triangle, 67% saw, 100% square, blending smoothly in between. |
+| Param | Range  | Default | What it does                                                                                     |
+| ----- | ------ | ------- | ------------------------------------------------------------------------------------------------ |
+| Shape | 0–100% | 0%      | Morphs the wave: 0% sine, 33% triangle, 67% saw, 100% square, blending smoothly in between.      |
+| Skew  | 5–95%  | 50%     | Bends the wave to one side or the other. 50% leaves it as it is. On the square it's pulse width. |
+
+See [The morphing oscillator](#the-morphing-oscillator) and [Skew](#skew).
 
 ### Osc 2
 
 | Param  | Range           | Default | What it does                                                                                                                                                           |
 | ------ | --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ON     | on / off        | off     | Switches the second oscillator in. While off, its knobs are greyed out and do nothing, and so do mod routes to them. Flipping it fades over 10 ms, so it never clicks. |
-| SYNC   | on / off        | off     | Hard sync: osc 2 starts its cycle over every time osc 1 does, so it plays at osc 1's pitch and its own Coarse and Fine change its tone instead.                         |
+| SYNC   | on / off        | off     | Hard sync: osc 2 starts its cycle over every time osc 1 does, so it plays at osc 1's pitch and its own Coarse and Fine change its tone instead.                        |
 | RING   | on / off        | off     | Ring mod: osc 2's place in the mix goes to osc 1 × osc 2, for bell-like and metallic tones. Flipping it fades over 10 ms.                                              |
 | Shape  | 0–100%          | 0%      | Osc 2's wave, morphing sine → triangle → saw → square like the main Shape.                                                                                             |
+| Skew   | 5–95%           | 50%     | Bends osc 2's wave, like the main Skew.                                                                                                                                |
 | Coarse | −36 to +36 st   | 0       | Osc 2's tuning against osc 1, in semitones.                                                                                                                            |
 | Fine   | −100 to +100 ct | 0       | Osc 2's tuning against osc 1, in cents. A few cents off gives a thick, slowly beating sound.                                                                           |
 | Mix    | 0–100%          | 50%     | Blend between osc 1 (0%) and osc 2 (100%).                                                                                                                             |
@@ -44,11 +48,21 @@ See [Two oscillators](#two-oscillators) and [Sync and ring mod](#sync-and-ring-m
 
 | Param  | Range    | Default | What it does                                                                                                                  |
 | ------ | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Voices | 1–7      | 1       | How many copies of the oscillators each note plays. 1 is no unison.                                                           |
+| ON     | on / off | off     | Switches unison in. While off, its knobs are greyed out and do nothing, and so do mod routes to Detune.                       |
+| Voices | 1–7      | 3       | How many copies of the oscillators each note plays. 1 is the same as no unison.                                               |
 | Detune | 0–100 ct | 25 ct   | How far the outer copies are detuned from the note, in cents. The others are spaced evenly in between. Greyed out at 1 voice. |
 | Width  | 0–100%   | 50%     | How far the copies spread across the speakers. Greyed out at 1 voice.                                                         |
 
 See [Unison](#unison-1).
+
+### Noise
+
+| Param | Range                           | Default | What it does                                                                                                       |
+| ----- | ------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------ |
+| Noise | 0–100%                          | 0%      | How much noise is mixed in with the oscillators. 0% is none.                                                       |
+| Color | Dark 100% – White – Bright 100% | White   | The noise's tone. Left takes away highs, down to a muffled rumble. Right takes away lows, up to a thin, airy hiss. |
+
+See [Noise](#noise-1).
 
 ### Tuning
 
@@ -154,11 +168,11 @@ once both are set; until then its amount slider is greyed out.
 You can also set up routes straight from the knobs with [Mod mode](#mod-mode), which
 fills in these slots for you.
 
-| Param  | Range                                                                                                                      | Default | What it does                                                                                                                                                                                                                       |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source | Off, LFO 1, LFO 2, Mod Env, Velocity, Random                                                                               | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                              |
-| Dest   | Off, Shape, Shape 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2, Fine, Fine 2, Amp Attack, Amp Decay, Amp Sustain, Amp Release, Porta | Off     | What gets moved. Shape 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs, Fine is osc 1's Fine knob (it moves both oscillators), Fine 2 is osc 2's Fine knob (osc 2 only), Amp Attack, Decay, Sustain and Release are the Amp Envelope's knobs, and Porta is the Global Porta knob. |
-| Amount | −100 to +100%                                                                                                              | 0       | How far, shown in the destination's unit (like `+2.0 oct` or `−8.0 bits`). Negative flips the direction.                                                                                                                           |
+| Param  | Range                                                                                                                                                                                                                              | Default | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source | Off, LFO 1, LFO 2, Mod Env, Velocity, Random                                                                                                                                                                                       | Off     | What does the moving (see [Modulation](#modulation)).                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Dest   | Off, Shape, Shape 2, Skew, Skew 2, Osc Mix, Cutoff, Res, Pitch, Pitch 2, Detune, Bits, Steps, Crush Mix, Drive, Cutoff 2, Res 2, Drive 2, Fine, Fine 2, Amp Attack, Amp Decay, Amp Sustain, Amp Release, Porta, Noise, Noise Color | Off     | What gets moved. Shape 2, Skew 2, Osc Mix and Pitch 2 are the Osc 2 knobs, Detune is the Unison knob, Bits, Steps and Crush Mix are the Crush knobs, Drive is Filter 1's Drive knob, Cutoff 2, Res 2 and Drive 2 are Filter 2's knobs, Fine is osc 1's Fine knob (it moves both oscillators), Fine 2 is osc 2's Fine knob (osc 2 only), Amp Attack, Decay, Sustain and Release are the Amp Envelope's knobs, Porta is the Global Porta knob, and Noise and Noise Color are the Noise knobs. |
+| Amount | −100 to +100%                                                                                                                                                                                                                      | 0       | How far, shown in the destination's unit (like `+2.0 oct` or `−8.0 bits`). Negative flips the direction.                                                                                                                                                                                                                                                                                                                                                                                    |
 
 Hover over or drag any control to see its exact value in the readout at the top right.
 
@@ -170,7 +184,7 @@ Each note gets its own voice, and every voice runs the same chain:
 
 ```
 osc 1 + osc 2 (synced and/or ring-modded when on, blended by Mix), × unison copies spread left/right
-  → bitcrusher → filter 1 (→ filter 2, when on) → amp envelope × velocity
+  → + noise → bitcrusher → filter 1 (→ filter 2, when on) → amp envelope × velocity
 ```
 
 With Filter 2's PAR on, filters 1 and 2 sit side by side instead, both fed by the
@@ -213,11 +227,12 @@ on a held note:
 - both Coarse knobs, so you don't hear a pitch slide
 - filter Type and Slope
 - Osc 2's SYNC
-- the number of unison voices
+- Unison's ON switch and its number of voices
 - each LFO's SYNC, Sync rate and RETRIG
 
 **Sections on in only one patch.** If Osc 2, Filter 2 or Crush is on in just A or just B,
-it fades in or out with its knobs held at that patch's settings.
+it fades in or out with its knobs held at that patch's settings. Unison's knobs are held
+the same way, but its extra copies come or go all at once.
 
 **Mod routes.** A's routes fade out as B's fade in, so each patch can use all 16 slots.
 
@@ -254,6 +269,23 @@ Moving from sine toward square adds harmonics: sine has none, triangle has faint
 harmonics, saw has all of them, and square has strong odd ones. In practice, Shape is a
 brightness control with character, and modulating it (with an LFO or the Mod Envelope)
 gives movement much like a filter sweep, but from the source itself.
+
+### Skew
+
+Each cycle of a wave has two halves. Skew squeezes the first half into less of the cycle
+and stretches the second to fill the rest, or the other way round. At 50% they're equal.
+What that does depends on the Shape:
+
+- **Square**: pulse width. It gets thinner and more nasal as you move away from 50%.
+- **Triangle**: leans over toward a ramp, which makes it brighter.
+- **Sine**: tilts, which adds some soft harmonics.
+- **Saw**: its straight ramp gets a bend in it.
+
+Strong skews are a little quieter, as on analog synths. A lopsided wave sits off-centre,
+so johnwave centres it again and turns it down if its peaks would go too high.
+
+For the classic pulse-width sound, set Shape to 100% and route a slow LFO to Skew by a
+small amount. It gives one oscillator some of the movement of two detuned ones.
 
 ### Two oscillators
 
@@ -328,8 +360,9 @@ and stop, so a gentle high-pass at 10 Hz takes that back out.
 Unison plays several copies of the oscillators (osc 1 and osc 2 together) for every
 note, each slightly detuned and placed at a different point between the speakers. As
 the copies drift in and out of phase, the sound gets wide and shimmering: with a saw
-and 5–7 voices, that's the classic "supersaw". One note still uses one voice, so you
-can play 8-note chords with unison on, and it works in Mono too.
+and 5–7 voices, that's the classic "supersaw". Switch it on with
+**ON**. One note still uses one voice, so you can play 8-note chords with unison on, and
+it works in Mono too.
 
 The copies are spaced evenly. The outer two sit at ±Detune and furthest left and right
 (as set by Width), and the rest fill in between. With an odd number of voices, one copy
@@ -351,7 +384,25 @@ Some tips:
 - **Mod Env → Detune**, negative, with Sustain at 0: each note starts wide and settles
   tight.
 
-Changing Voices while a note is held can give a small tick, as copies come and go.
+Changing Voices or flipping ON while a note is held can give a small tick, as copies come
+and go.
+
+### Noise
+
+Noise is a hiss with no pitch. A little adds breath to a pad or air to a lead. A lot, with
+a short envelope, makes percussion.
+
+It joins the oscillators before the bitcrusher, so Crush, the filters and the amp envelope
+all shape it too. At 100% it's about as loud as one oscillator playing a sine. Each voice
+makes its own noise, but the unison copies don't, so it stays in the centre however wide
+Unison is.
+
+**Color** tilts the tone around 1 kHz. The loudness is evened out as you turn it, so
+only the tone changes.
+
+- **Attack noise.** Leave Noise at 0% and route Mod Env → Noise, positive, with a short
+  Decay: each note starts with a puff of noise.
+- **Wind.** Turn Noise up, use a BP filter with some Res, and route a slow LFO to Cutoff.
 
 ### The filter
 
@@ -484,6 +535,7 @@ Destinations, and what a slot's amount at 100% means for each:
 | Dest           | Unit                 | At 100%                                                  |
 | -------------- | -------------------- | -------------------------------------------------------- |
 | Shape, Shape 2 | Shape range          | the whole 0–100%                                         |
+| Skew, Skew 2   | Skew range           | 90% (the whole 5–95%)                                    |
 | Osc Mix        | Mix range            | the whole 0–100%                                         |
 | Cutoff         | octaves              | 6 oct (+1 oct doubles the cutoff)                        |
 | Res            | Res range            | the whole 0–100%                                         |
@@ -501,6 +553,8 @@ Destinations, and what a slot's amount at 100% means for each:
 | Bits           | bits                 | 15 bits (the whole 1–16)                                 |
 | Steps          | octaves              | 7 oct (+1 oct doubles the steps, −7 takes 256 down to 2) |
 | Crush Mix      | Crush Mix range      | the whole 0–100%                                         |
+| Noise          | Noise range          | the whole 0–100%                                         |
+| Noise Color    | Color range          | 200% (all the way from dark to bright)                   |
 
 A positive amount always turns the destination's knob clockwise. For Bits and Steps that
 means cleaner, so use a **negative** amount to add crush. Modulation can bring crush in
@@ -632,20 +686,23 @@ live tick in mod mode shows the faded value.
 
 The **oscillator screen** sits under the readout. The **WAVE** and **FREQ** chips
 underneath switch between its two views. In each view, the chips along the top switch
-its lines on and off. All of them start on, and the view and chips are saved with the
-patch.
+its lines on and off. All of them start on except DEPTH, and the view and chips are saved
+with the patch.
 
 **WAVE** shows two cycles of the newest note's oscillators right now, after modulation,
 drawn as tall as the note is loud. So it swells on the attack and shrinks away on the
 release.
 
-- **OSC**: both oscillators blended together, before Crush and the filter, as a bold
+- **OSC**: both oscillators blended together, before noise, Crush and the filter, as a bold
   line. Recent shapes leave a short fading trail behind it. The line's colour drifts as
   Shape goes from sine to square. (Each oscillator's own shape is the small wave beside
   its Shape knob.)
-- **OUT**: what the synth actually played, after Crush, the filter, unison and any other
-  notes, lined up with osc 1's cycles. It's a thin trace in the mod colour. With none of
-  those effects in play, it lands right on the OSC line.
+- **OUT**: what the synth actually played, with noise, Crush, the filter, unison and any
+  other notes, lined up with osc 1's cycles. It's a thin trace in the mod colour. With
+  none of those in play, it lands right on the OSC line.
+- **DEPTH**: a 3D view. The live wave moves to the front, and the last 0.8 seconds of
+  waves roll away behind it toward a horizon. It applies to whichever of OSC and OUT are
+  on, and replaces OSC's fading trail.
 
 With nothing playing, WAVE shows just a faint centre line.
 
@@ -664,5 +721,6 @@ The screen's chips fade and ignore clicks in mod mode. (The Filter panel's FILT 
 FILT 2 tabs don't: see [Two filters](#two-filters). Nor do the LFO tabs.)
 
 The **small waves** beside each Shape knob (Osc 1, Osc 2 and whichever LFO is showing)
-show the shape that knob is set to, without modulation. Each sits in a little frame like
-a tiny copy of the screen, with a centre line. Osc 2's dims while Osc 2 is off.
+show the shape that knob is set to (with Skew, for the oscillators), without modulation.
+Each sits in a little frame like a tiny copy of the screen, with a centre line. Osc 2's
+dims while Osc 2 is off.
