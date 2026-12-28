@@ -131,10 +131,11 @@ cp -R target/bundled/johnwave.clap ~/Library/Audio/Plug-Ins/CLAP/
 
 Then rescan in your DAW.
 
-## Todo
+## Roadmap
 
+- bring the [user manual](/johnwave/docs/user_manual.md) up to date: add Skew, Noise and Noise Color, and check the rest against the window
 - audit memory usage
-- ability to save preset patches and morph between them
+- ability to save preset patches
 - built in reverb
 - ability to type in param values (with right click?)
 - ability to edit mod sources (lfo and env) shape while in mod mode
@@ -143,6 +144,10 @@ Then rescan in your DAW.
 - show mod adjustments in readout
 - ability to mod mod env shape
 - 2× oversampling around the filter, to cut back on Drive's aliasing turns
+- follow-ups to the A/B morph:
+  - blend filter types directly. `Stage::process` computes the low-pass and band-pass together and derives the others, so this should be cheap
+  - fade unison copies in and out rather than flipping the count
+  - a Glide option for Coarse, mainly for Osc 2 with Sync on, where sweeping pitch is the classic sync sound
 
 ## notes to self about peformance
 

@@ -232,17 +232,6 @@ Some things to watch for:
 - **Clicking SWAP twice very quickly** could lose one of the patches, if the DAW hasn't
   finished moving the knobs from the first click.
 
-**With an Ableton rack.** Live can't fade between macro variations, but Morph can stand in
-for that if your macros control johnwave's knobs:
-
-1. Recall the variation you want as B and click STORE B.
-2. Recall the variation you want as A.
-3. Map Morph to a spare macro, and exclude that macro from variations so recalling one
-   doesn't move it.
-
-If Morph isn't listed on the device in Live, click Configure and move the slider in
-johnwave's window to add it.
-
 ### The morphing oscillator
 
 Shape slides through four classic waves, sine → triangle → saw → square, and crossfades
