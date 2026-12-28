@@ -133,7 +133,6 @@ Then rescan in your DAW.
 
 ## Roadmap
 
-- bring the [user manual](/johnwave/docs/user_manual.md) up to date: add Skew, Noise and Noise Color, and check the rest against the window
 - audit memory usage
 - ability to save preset patches
 - built in reverb
