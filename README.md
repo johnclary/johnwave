@@ -131,6 +131,8 @@ cp -R target/bundled/johnwave.clap ~/Library/Audio/Plug-Ins/CLAP/
 
 Then rescan in your DAW.
 
+To publish a new version, see [making a release](/releasing.md).
+
 ## Roadmap
 
 - audit memory usage
